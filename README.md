@@ -91,7 +91,7 @@ bunx tauri dev
 ### Verify
 
 ```bash
-bun test
+bun run test
 bunx tsc --noEmit
 cargo check --manifest-path src-tauri/Cargo.toml
 bunx tauri build --debug --no-bundle

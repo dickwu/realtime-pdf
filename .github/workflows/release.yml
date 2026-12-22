@@ -46,7 +46,8 @@ jobs:
           args: --target ${{ matrix.target }} --bundles app dmg --ci
   update-homebrew-tap:
     needs: publish-tauri
-    runs-on: macos-latest
+    # Nothing here needs a Mac, and GitHub's Mac runners can take hours to free up.
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -78,8 +79,8 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           ARM_FILE="$(basename "$(find /tmp/realtime-pdf-assets -type f -name '*aarch64*.dmg' | head -n 1)")"
           INTEL_FILE="$(basename "$(find /tmp/realtime-pdf-assets -type f -name '*x64*.dmg' | head -n 1)")"
-          ARM_SHA="$(shasum -a 256 "/tmp/realtime-pdf-assets/${ARM_FILE}" | awk '{print $1}')"
-          INTEL_SHA="$(shasum -a 256 "/tmp/realtime-pdf-assets/${INTEL_FILE}" | awk '{print $1}')"
+          ARM_SHA="$(sha256sum "/tmp/realtime-pdf-assets/${ARM_FILE}" | awk '{print $1}')"
+          INTEL_SHA="$(sha256sum "/tmp/realtime-pdf-assets/${INTEL_FILE}" | awk '{print $1}')"
 
           cat > /tmp/homebrew-tap/Casks/realtime-pdf.rb <<EOF
           cask "realtime-pdf" do
@@ -120,21 +121,10 @@ jobs:
           end
           EOF
 
-      - name: Update tap README
-        run: |
-          README=/tmp/homebrew-tap/README.md
-          PACKAGE_ROW='| [`realtime-pdf`](https://github.com/dickwu/realtime-pdf) | Cask | Desktop PDF watcher with saved history and regeneration hooks | `brew install --cask realtime-pdf` |'
-          if ! grep -Fq "$PACKAGE_ROW" "$README"; then
-            python3 -c 'from pathlib import Path; path = Path("/tmp/homebrew-tap/README.md"); content = path.read_text(); header = "## Packages\\n\\n| Package | Type | Description | Install |\\n|---------|------|-------------|---------|\\n"; row = "| [`realtime-pdf`](https://github.com/dickwu/realtime-pdf) | Cask | Desktop PDF watcher with saved history and regeneration hooks | `brew install --cask realtime-pdf` |\\n"; path.write_text(content.replace(header, header + row))'
-          fi
-
-          if ! grep -Fq "## Realtime PDF" "$README"; then
-            python3 -c 'from pathlib import Path; path = Path("/tmp/homebrew-tap/README.md"); path.write_text(path.read_text() + "\\n\\n## Realtime PDF\\n\\nDesktop PDF watcher with saved history, hook-driven regeneration commands, and a full-window PDF viewer.\\n\\n```bash\\nbrew install --cask realtime-pdf\\n```\\n\\nIf macOS shows a damaged app or quarantine warning, run:\\n\\n```bash\\nsudo xattr -d com.apple.quarantine /Applications/Realtime\\\\ PDF.app/\\n```\\n")'
-          fi
-
       - name: Commit and push tap changes
         run: |
           cd /tmp/homebrew-tap
-          git add Casks/realtime-pdf.rb README.md
+          # Only the cask: the tap's README is written by hand.
+          git add Casks/realtime-pdf.rb
           git commit -m "Add Realtime PDF ${GITHUB_REF_NAME}" || exit 0
           git push origin main

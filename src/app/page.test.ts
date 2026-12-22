@@ -6,8 +6,10 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
 import Home from "@/app/page";
 
 const listenMock = vi.fn();
@@ -44,10 +46,16 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   },
 }));
 
-vi.mock("@/components/UpdateChecker", () => ({
-  default: function MockUpdateChecker() {
-    return null;
-  },
+vi.mock("@tauri-apps/api/app", () => ({
+  getVersion: vi.fn(() => Promise.resolve("0.1.16")),
+}));
+
+vi.mock("@tauri-apps/plugin-updater", () => ({
+  check: vi.fn(() => Promise.resolve(null)),
+}));
+
+vi.mock("@tauri-apps/plugin-process", () => ({
+  relaunch: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("@/components/PdfViewer", () => ({
@@ -61,8 +69,7 @@ vi.mock("@/components/PdfViewer", () => ({
         "data-testid": "mock-pdf-viewer",
         onClick: () => {
           const onScrollChange = props.onScrollChange as
-            | ((offset: { x: number; y: number }) => void)
-            | undefined;
+            ((offset: { x: number; y: number }) => void) | undefined;
           onScrollChange?.({ x: 33, y: 480 });
         },
       },
@@ -160,8 +167,7 @@ describe("Home scroll restoration", () => {
     vi.useFakeTimers();
 
     const onScrollChange = viewerPropsLog.at(-1)?.onScrollChange as
-      | ((offset: { x: number; y: number }) => void)
-      | undefined;
+      ((offset: { x: number; y: number }) => void) | undefined;
 
     act(() => {
       onScrollChange?.({ x: 33, y: 480 });
@@ -288,5 +294,176 @@ describe("Home settings auto-hide on PDF availability", () => {
 
     emitPdfState("updated");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Home update checks and error messages", () => {
+  const POLL_MS = 5 * 60 * 1000;
+  const rustMessage = "Please choose a .pdf file.";
+
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const clickButton = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  const settings = () => within(screen.getByRole("dialog"));
+
+  // Tauri rejects with the bare string from the Rust `Err`.
+  const rejectCommand = (rejected: string) =>
+    invokeMock.mockImplementation((command: string) =>
+      command === rejected ? Promise.reject(rustMessage) : Promise.resolve([]),
+    );
+
+  beforeEach(() => {
+    listenMock.mockReset();
+    listenMock.mockResolvedValue(() => {});
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue([]);
+    storeGetMock.mockReset();
+    storeSetMock.mockReset();
+    storeCloseMock.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("checks for updates at launch and every five minutes, whatever Settings does", async () => {
+    vi.useFakeTimers();
+    render(React.createElement(Home));
+    await advance(0);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(check).toHaveBeenCalledTimes(1);
+
+    clickButton("Settings");
+    await advance(1000);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    clickButton("Settings");
+    await advance(POLL_MS - 1001);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(check).toHaveBeenCalledTimes(1);
+
+    await advance(1);
+    expect(check).toHaveBeenCalledTimes(2);
+
+    clickButton("Settings");
+    await advance(POLL_MS);
+    expect(check).toHaveBeenCalledTimes(3);
+  });
+
+  it("shows the update found at launch as soon as Settings opens", async () => {
+    vi.useFakeTimers();
+    vi.mocked(check).mockResolvedValueOnce({ version: "0.1.17" } as never);
+    render(React.createElement(Home));
+    await advance(0);
+
+    clickButton("Settings");
+    expect(settings().getByText("Update to v0.1.17 available")).toBeTruthy();
+    await advance(0);
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks again when Check now is clicked in Settings", async () => {
+    vi.useFakeTimers();
+    render(React.createElement(Home));
+    await advance(0);
+    clickButton("Settings");
+    clickButton("Check now");
+    await advance(0);
+
+    expect(check).toHaveBeenCalledTimes(2);
+  });
+
+  describe("installing from Settings", () => {
+    const startInstall = async () => {
+      vi.useFakeTimers();
+      const downloadAndInstall = vi.fn<
+        (onEvent: (event: DownloadEvent) => void) => Promise<void>
+      >(() => new Promise(() => {}));
+      vi.mocked(check).mockResolvedValueOnce({
+        version: "0.1.17",
+        downloadAndInstall,
+      } as never);
+      render(React.createElement(Home));
+      await advance(0);
+      clickButton("Settings");
+      clickButton("Update to v0.1.17");
+      return downloadAndInstall;
+    };
+
+    it("starts the install when the update button is clicked", async () => {
+      const downloadAndInstall = await startInstall();
+
+      expect(downloadAndInstall).toHaveBeenCalledTimes(1);
+    });
+
+    it("still shows the progress after Settings is closed and reopened", async () => {
+      const downloadAndInstall = await startInstall();
+      const [onEvent] = downloadAndInstall.mock.calls[0];
+      act(() => onEvent({ event: "Started", data: { contentLength: 100 } }));
+
+      clickButton("Settings");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      act(() => onEvent({ event: "Progress", data: { chunkLength: 37 } }));
+      clickButton("Settings");
+
+      expect(settings().getByText("Downloading 37%…")).toBeTruthy();
+    });
+  });
+
+  it("shows why Rust refused a typed path", async () => {
+    rejectCommand("watch_pdf_path");
+    render(React.createElement(Home));
+    clickButton("Settings");
+    fireEvent.change(screen.getByLabelText("Watched PDF path"), {
+      target: { value: "/tmp/notes.txt" },
+    });
+    clickButton("Watch");
+
+    expect(await settings().findByText(rustMessage)).toBeTruthy();
+    expect(invokeMock).toHaveBeenCalledWith("watch_pdf_path", {
+      path: "/tmp/notes.txt",
+    });
+  });
+
+  it("shows why Rust refused the saved path", async () => {
+    rejectCommand("watch_pdf_path");
+    storeGetMock.mockImplementation((key: string) =>
+      key === "watchPath" ? "/tmp/notes.txt" : undefined,
+    );
+    render(React.createElement(Home));
+
+    await waitFor(() => expect(settings().getByText(rustMessage)).toBeTruthy());
+  });
+
+  it("shows why Rust refused a picked file", async () => {
+    rejectCommand("pick_pdf_path");
+    render(React.createElement(Home));
+    clickButton("Settings");
+    clickButton("Choose PDF…");
+
+    expect(await settings().findByText(rustMessage)).toBeTruthy();
+  });
+
+  it.each(["set_active_hooks", "set_history_watchers"])(
+    "shows why %s failed",
+    async (command) => {
+      rejectCommand(command);
+      render(React.createElement(Home));
+      clickButton("Settings");
+
+      expect(await settings().findByText(rustMessage)).toBeTruthy();
+    },
+  );
+
+  it("says that preferences were not restored, and why", async () => {
+    storeGetMock.mockRejectedValue("settings.json is corrupt");
+    render(React.createElement(Home));
+
+    expect(
+      await screen.findByText(
+        "Unable to restore saved viewer preferences: settings.json is corrupt",
+      ),
+    ).toBeTruthy();
   });
 });

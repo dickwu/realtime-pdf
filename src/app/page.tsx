@@ -36,6 +36,7 @@ import {
   themeVars,
   type Theme,
 } from "@/lib/theme";
+import { useAppUpdate } from "@/lib/useAppUpdate";
 
 const PDF_WATCH_EVENT = "pdf-file-state";
 const HOOK_STATUS_EVENT = "hook-status";
@@ -137,6 +138,7 @@ export default function Home() {
   const [lastReloadedAt, setLastReloadedAt] = useState<number | null>(null);
   const [statusTone, setStatusTone] = useState<ToolbarStatusTone>("idle");
   const [tickNow, setTickNow] = useState(() => Date.now());
+  const { updateState, checkForUpdates, installUpdate } = useAppUpdate();
 
   const viewerSrc = useMemo(() => buildViewerSrc(selectedPdf), [selectedPdf]);
   const zoomPercent = useMemo(() => zoomPercentage(zoom), [zoom]);
@@ -1119,7 +1121,16 @@ export default function Home() {
           hookStatuses={hookStatuses}
           hookPathStatuses={hookPathStatuses}
           nowMs={tickNow}
-          updateCheckerSlot={isTauriClient ? <UpdateChecker /> : null}
+          updateCheckerSlot={
+            isTauriClient ? (
+              <UpdateChecker
+                state={updateState}
+                nowMs={tickNow}
+                onCheck={checkForUpdates}
+                onInstall={installUpdate}
+              />
+            ) : null
+          }
         />
       </div>
 

@@ -6,54 +6,48 @@ Realtime PDF is a macOS-only Tauri v2 desktop app: Rust backend in `src-tauri/`,
 
 ## Commands
 
-- `bunx tauri dev` — run the desktop app. Its before-dev script reuses a Next dev server on `127.0.0.1:3000` only when that server's cwd is this repo, and exits if another project holds the port. `bun run dev` alone serves the page in a browser, where everything Tauri-gated is disabled.
-- `bun run test` — Vitest. Never `bun test`: that is Bun's native runner and fails on `vi.*`. Single file: `bunx vitest run src/lib/pdf.test.ts`. By name: `bunx vitest run -t "name"`.
-- `cargo test --manifest-path src-tauri/Cargo.toml` — Rust tests. CI does not run them, so run them yourself.
-- `bunx tsc --noEmit`, `bun run build`, `cargo check --manifest-path src-tauri/Cargo.toml`, `bunx tauri build --debug --no-bundle` — the rest of what CI (`.github/workflows/ci.yml`) verifies.
-- `bun run lint` (ESLint, `eslint.config.mjs`) and `cargo clippy --manifest-path src-tauri/Cargo.toml` — linters. Neither runs in CI, so run them yourself.
-- Format Rust with `rustfmt --edition 2024 <file>`. Bare `rustfmt` assumes edition 2015 and fails on this crate. Prettier with its default config formats everything else.
-- In `package.json`, `typescript` is an npm alias for `@typescript/typescript6` (the 6.0 compiler API that typescript-eslint needs) and `@typescript/native` aliases TypeScript 7, which provides the `tsc` binary. Leave both aliases as they are.
-- ESLint stays on 9.x: `eslint-plugin-react` (pulled in by `eslint-config-next`) does not support ESLint 10.
+- `bunx tauri dev` runs the desktop app. It needs port 3000: it reuses a Next dev server already running from this repo and exits if another project holds the port. `bun run dev` alone serves the page in a browser, where everything Tauri-gated is disabled.
+- `bun run test` runs Vitest. For one file: `bunx vitest run src/lib/pdf.test.ts`. Never `bun test`: Bun's own runner ignores `vitest.config.ts`, so component tests fail with `document is not defined`.
+- CI runs only Vitest, `bunx tsc --noEmit`, `bun run build` and a Tauri debug build. `bun run lint`, `cargo clippy` and `cargo test` (both with `--manifest-path src-tauri/Cargo.toml`) run only on your machine, so green CI says nothing about them.
+- A hook formats every code file changed through Write or Edit. After changing files through Bash, run `bunx prettier --write <file>` or `rustfmt --edition 2024 <file>` yourself. Without `--edition`, rustfmt assumes 2015 and fails.
+
+## Dependencies
+
+- Lint is oxlint, configured in `.oxlintrc.json`. Only its `correctness` rules are on by default; anything else must be listed there by name, even `react/rules-of-hooks`. Don't bring ESLint back: typescript-eslint can't load TypeScript 7, which this repo uses.
+- The npm `@tauri-apps/*` packages and their Rust `tauri*` crates must match on major.minor, so bump both sides together. `tauri build` refuses a mismatch, but plain `/preflight` doesn't run it.
+- `packageManager` in `package.json` decides which bun CI and releases use, so a build can pass locally and still crash there. That broke the v0.1.16 release. When it happens, compare `bun --version` with that pin first.
+- After editing `package.json`, run `bun install` and commit `bun.lock`. CI installs with `--frozen-lockfile`.
 
 ## Workflow
 
-- Before committing or reporting a change as done, run the full check set with `/preflight` (vitest, tsc, next build, eslint, cargo check, clippy, cargo test). Use `/preflight full` to add the Tauri debug build when Rust or `tauri.conf.json` changed.
+- Before committing or reporting a change as done, run `/preflight`. Use `/preflight full`, which adds the Tauri debug build, when dependencies, Rust or `tauri.conf.json` changed.
 - Commit directly to `main`. No feature branches or PRs unless asked.
-- Conventional Commits: `type(scope): summary`, e.g. `feat(recents): …`, `fix(updater): …`, `chore(deps): …`. Release commits are exactly `chore(release): bump version to vX.Y.Z`.
-- After editing `package.json`, run `bun install` so `bun.lock` follows. CI installs with `--frozen-lockfile` and fails on a stale lockfile.
-- Never hand-edit generated output: `dist/`, `next-env.d.ts`, `src-tauri/gen/`, `src-tauri/target/`.
+- Conventional Commits: `type(scope): summary`, e.g. `feat(recents): …`, `fix(updater): …`, `chore(deps): …`.
 
 ## Releasing
 
-Releases happen only by pushing a `vX.Y.Z` tag. `release.yml` builds, signs, publishes the GitHub Release, and updates the Homebrew tap. Never run `gh release create`. The version lives in four files (`src-tauri/tauri.conf.json` is the source of truth, plus `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `package.json`). Use `/cut-release`, which handles all of it.
+- Release only with `/cut-release`, and never run `gh release create`. Pushing any tag that starts with `v` publishes a public release and updates the Homebrew tap.
+- Keep `createUpdaterArtifacts: true` in `tauri.conf.json`, and never add `--no-sign` to `release.yml`. Without updater signing the release still publishes but has no `latest.json`, so installed apps never see it (v0.1.11 and v0.1.12).
 
 ## Rust ↔ frontend boundary
 
-The `tauri-ipc` skill has the full checklist. The rules that bite:
+Use the `tauri-ipc` skill for any change here. The rules that bite:
 
-- Every `#[tauri::command]` in `src-tauri/src/lib.rs` must be listed in `tauri::generate_handler![…]` inside `run()`. Fallible commands return `Result<T, String>` with a user-facing message.
-- Tauri converts snake_case command arguments to camelCase on the JS side: Rust `require_pdf` is called as `invoke("check_history_paths", { requirePdf })`. Payload structs use `#[serde(rename_all = "camelCase")]` and mirror the TS types in `src/lib/pdf.ts`; update both.
-- Event names are duplicated as consts in `lib.rs` and `src/app/page.tsx` (`pdf-file-state`, `hook-status`, `history-path-status`). Change both or the listener goes silent.
-- A new plugin API needs a permission in `src-tauri/capabilities/default.json`; a new plugin also needs `.plugin(…)` registration in `run()`. Permission errors surface only at runtime.
-- The CSP in `tauri.conf.json` must keep `'wasm-unsafe-eval'` in `script-src` for the pdfium WASM viewer; `src/lib/tauri-config.test.ts` enforces it. `https://cdn.jsdelivr.net` is the only external origin allowed.
+- A command missing from `tauri::generate_handler![…]`, or a plugin API missing from `src-tauri/capabilities/default.json`, compiles and then fails at runtime.
+- Fallible commands return `Result<T, String>` with a message written for the user. `invoke` rejects with that bare string, not an `Error`, so show it with `errorText` from `src/lib/errors.ts`. An `instanceof Error` check alone discards the message.
+- Tauri turns snake_case arguments into camelCase for JS (`require_pdf` → `requirePdf`). Payload structs use `#[serde(rename_all = "camelCase")]` and have hand-written TS twins in `src/lib/pdf.ts` or at the top of `page.tsx`. Change both sides together.
+- Event names are consts in both `lib.rs` and `page.tsx`, and a mismatch fails silently. Await `listen` before the `invoke` that triggers the events: `set_history_watchers` reports even its initial state as events.
+- The CSP in `tauri.conf.json` applies only to the built app, so `tauri dev` won't show a CSP mistake. To test a change, run `bunx tauri build --debug --no-bundle`, then open a PDF in `src-tauri/target/debug/Realtime PDF`, not in the installed app of the same name. Keep `'wasm-unsafe-eval'` and `https://cdn.jsdelivr.net`, the only external origin allowed: the PDF viewer downloads its WASM engine from there, although nothing in `src/` mentions it.
 
 ## Frontend conventions
 
-- Styling is inline `style={{}}` objects built from the CSS variables in `src/lib/theme.ts`. No Tailwind, CSS modules, or component library.
-- `src/app/page.tsx` owns the app state and every `invoke`/`listen` for the app's own commands; components under `src/components/` are presentational and receive callbacks.
-- Tests are colocated as `src/**/*.test.{ts,tsx}` on happy-dom; each file mocks the `@tauri-apps/*` modules it needs with `vi.mock`.
+- New styling is inline `style={{}}` objects using the CSS variables from `src/lib/theme.ts`. Hover, focus and animation rules go in `src/app/globals.css` under `rtpdf-` classes, with `!important` where they must beat an inline value. No Tailwind, CSS modules or component library.
+- `src/app/page.tsx` owns the app state and every `invoke`/`listen` for the app's own commands. Components get props and callbacks.
+- Tests mock the `@tauri-apps/*` modules they need with `vi.mock`. jest-dom isn't installed, and cleanup isn't automatic: call `cleanup()` in `afterEach`.
 
 ## Runtime notes
 
-- File watchers watch the parent directory non-recursively and filter by canonical path so atomic-replace saves are seen. Don't simplify them to watch the file itself.
-- Persisted settings (watch path, zoom, history, theme) live in `~/Library/Application Support/com.gwddeveloper.realtime-pdf/settings.json` via tauri-plugin-store.
+- To watch a file, the Rust code watches its parent directory and filters by canonical path, so it still sees saves that replace the file. Don't simplify this to watching the file itself.
+- `tauri dev`, debug builds and the installed app share one `~/Library/Application Support/com.gwddeveloper.realtime-pdf/settings.json`. It holds the user's real history and hooks, and each app rewrites the whole file when it saves or quits. Before launching a dev or debug build, quit the installed app and back the file up; restore it once your build has quit.
 
-<!-- BEGIN:nextjs-agent-rules -->
-
-# This is NOT the Next.js you know
-
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
-
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
-
-<!-- END:nextjs-agent-rules -->
+@AGENTS.md

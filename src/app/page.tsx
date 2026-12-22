@@ -12,6 +12,7 @@ import { AmbientReloadIndicator, ReloadToast } from "@/components/ReloadToast";
 import SettingsSheet from "@/components/SettingsSheet";
 import Toolbar, { type ToolbarStatusTone } from "@/components/Toolbar";
 import UpdateChecker from "@/components/UpdateChecker";
+import { errorText } from "@/lib/errors";
 import {
   DEFAULT_HOOK_EXECUTION_PATH,
   DEFAULT_ZOOM,
@@ -517,9 +518,7 @@ export default function Home() {
             if (cancelled) return;
             setStatusTone("error");
             setStatusText(
-              error instanceof Error
-                ? error.message
-                : "Unable to restore the saved PDF path.",
+              errorText(error, "Unable to restore the saved PDF path."),
             );
             settingsAutoOpenedRef.current = true;
             setIsSettingsOpen(true);
@@ -529,9 +528,7 @@ export default function Home() {
         if (!cancelled) {
           setStatusTone("error");
           setStatusText(
-            error instanceof Error
-              ? error.message
-              : "Unable to restore saved viewer preferences.",
+            `Unable to restore saved viewer preferences: ${errorText(error, "unknown error")}`,
           );
         }
       } finally {
@@ -588,11 +585,7 @@ export default function Home() {
 
     void invoke("set_active_hooks", { hooks }).catch((error) => {
       setStatusTone("error");
-      setStatusText(
-        error instanceof Error
-          ? error.message
-          : "Unable to configure active hooks.",
-      );
+      setStatusText(errorText(error, "Unable to configure active hooks."));
     });
   }, [
     preferencesLoaded,
@@ -655,9 +648,7 @@ export default function Home() {
       } catch (error) {
         if (cancelled) return;
         setHistoryError(
-          error instanceof Error
-            ? error.message
-            : "Unable to refresh saved history availability.",
+          errorText(error, "Unable to refresh saved history availability."),
         );
       } finally {
         if (!cancelled) setIsCheckingHistory(false);
@@ -786,9 +777,7 @@ export default function Home() {
     } catch (error) {
       setStatusTone("error");
       setStatusText(
-        error instanceof Error
-          ? error.message
-          : "Unable to select or watch the PDF file.",
+        errorText(error, "Unable to select or watch the PDF file."),
       );
     } finally {
       setIsPicking(false);
@@ -808,9 +797,7 @@ export default function Home() {
       } catch (error) {
         setStatusTone("error");
         setStatusText(
-          error instanceof Error
-            ? error.message
-            : "Unable to watch the PDF at that path.",
+          errorText(error, "Unable to watch the PDF at that path."),
         );
       } finally {
         setIsWatchingPath(false);

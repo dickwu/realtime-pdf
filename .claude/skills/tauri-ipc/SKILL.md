@@ -31,8 +31,9 @@ verification at the end.
 3. Call it from `src/app/page.tsx` with `invoke<ReturnType>("my_command", { someArg })`. Tauri
    renames snake_case Rust parameters to camelCase on the JS side (`require_pdf` → `requirePdf`);
    the command name itself stays snake_case.
-4. Catch the rejection and turn it into user-facing state, matching the existing
-   `setHistoryError` pattern. The rejection value is the plain `String` from the Rust `Err`.
+4. Catch the rejection and show it with `errorText(error, "fallback")` from `src/lib/errors.ts`. The
+   rejection value is the plain `String` from the Rust `Err`, not an `Error`, so checking only
+   `error instanceof Error` loses the message.
 
 ## Payload structs
 

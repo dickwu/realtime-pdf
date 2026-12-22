@@ -1,0 +1,75 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "eslint",
+    "typescript",
+    "unicorn",
+    "oxc",
+    "react",
+    "nextjs",
+    "import",
+    "jsx-a11y"
+  ],
+  "categories": {
+    "correctness": "error"
+  },
+  "env": {
+    "browser": true,
+    "node": true
+  },
+  // Next writes its static export to dist/ (distDir), not .next/.
+  "ignorePatterns": ["dist/**", ".next/**", "src-tauri/**", "next-env.d.ts"],
+  // Everything below "correctness" has to be turned on by name.
+  "rules": {
+    "no-array-constructor": "error",
+    // Same as ESLint had it: a warning that also covers names starting with "_",
+    // which oxlint ignores by default, and values used only as a type.
+    "no-unused-vars": [
+      "warn",
+      {
+        "argsIgnorePattern": null,
+        "varsIgnorePattern": null,
+        "reportVarsOnlyUsedAsTypes": true
+      }
+    ],
+    "no-var": "error",
+    "prefer-const": "error",
+    "prefer-rest-params": "error",
+    "prefer-spread": "error",
+    "import/no-anonymous-default-export": "warn",
+    // In "correctness", but too strict for this app's custom macOS-style controls.
+    "jsx-a11y/no-static-element-interactions": "off",
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "react/display-name": "error",
+    "react/exhaustive-deps": "warn",
+    "react/jsx-no-comment-textnodes": "error",
+    "react/no-unescaped-entities": "error",
+    "react/rules-of-hooks": "error",
+    // Pre-existing in src/app/page.tsx and src/components/PdfViewer.tsx.
+    // Promote back to "error" once those effects are refactored.
+    "react/set-state-in-effect": "warn",
+    "react/unsupported-syntax": "warn",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-empty-object-type": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-require-imports": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "typescript/no-unsafe-function-type": "error"
+  },
+  "overrides": [
+    {
+      // next.config.js is intentionally CommonJS (module.exports / require).
+      "files": ["*.config.js", "*.config.cjs"],
+      "rules": { "typescript/no-require-imports": "off" }
+    },
+    {
+      // Test-only idioms: require() inside vi.mock factories, `arguments` in stubs.
+      "files": ["src/**/*.test.{ts,tsx}"],
+      "rules": {
+        "typescript/no-require-imports": "warn",
+        "prefer-rest-params": "warn"
+      }
+    }
+  ]
+}

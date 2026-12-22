@@ -555,7 +555,7 @@ export default function Home() {
         reloadToastTimerRef.current = null;
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -601,7 +601,11 @@ export default function Home() {
   ]);
 
   const historyPathsKey = useMemo(
-    () => [...watchHistory.map((entry) => entry.path)].sort().join("\n"),
+    () =>
+      watchHistory
+        .map((entry) => entry.path)
+        .sort()
+        .join("\n"),
     [watchHistory],
   );
 
@@ -666,7 +670,7 @@ export default function Home() {
       cancelled = true;
       void unlisten?.();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [historyPathsKey]);
 
   useEffect(() => {
@@ -676,7 +680,7 @@ export default function Home() {
 
     const paths = watchHistory.map((entry) => entry.path);
     void invoke("set_history_watchers", { paths }).catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [recentsOpen, isSettingsOpen, historyPathsKey]);
 
   useEffect(() => {
@@ -710,7 +714,7 @@ export default function Home() {
       cancelled = true;
       void unlisten?.();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [historyPathsKey]);
 
   useEffect(() => {

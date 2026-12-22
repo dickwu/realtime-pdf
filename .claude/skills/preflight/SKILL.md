@@ -1,6 +1,6 @@
 ---
 name: preflight
-description: Run this repo's full local verification set (lockfile sync, vitest, tsc, next build, eslint, cargo check, cargo clippy, cargo test, format check on changed files) and report pass/fail per step. Pass `full` to also run the Tauri debug build. Use before committing, before reporting a change as done, and whenever the user asks to verify, check, or "run CI locally".
+description: Run this repo's full local verification set (lockfile sync, vitest, tsc, next build, oxlint, cargo check, cargo clippy, cargo test, format check on changed files) and report pass/fail per step. Pass `full` to also run the Tauri debug build. Use before committing, before reporting a change as done, and whenever the user asks to verify, check, or "run CI locally".
 ---
 
 # Preflight — run the CI checks locally
@@ -19,7 +19,7 @@ Arguments: `$ARGUMENTS`. If it contains `full`, also run Step 8.
 2. **Vitest.** `bun run test` (never `bun test`).
 3. **Typecheck.** `bunx tsc --noEmit`.
 4. **Next build.** `bun run build`. Writes to `dist/`, which is gitignored.
-5. **Lint.** `bun run lint` (ESLint flat config in `eslint.config.mjs`, Next + typescript-eslint rules).
+5. **Lint.** `bun run lint` (oxlint, rules in `.oxlintrc.json`). Warnings are allowed; errors are not.
 6. **Rust.** `cargo check --manifest-path src-tauri/Cargo.toml`,
    `cargo clippy --manifest-path src-tauri/Cargo.toml`, then
    `cargo test --manifest-path src-tauri/Cargo.toml`. CI never runs clippy or the Rust tests, so
@@ -28,7 +28,7 @@ Arguments: `$ARGUMENTS`. If it contains `full`, also run Step 8.
    elsewhere is not your problem:
 
    ```bash
-   { git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u > /tmp/preflight-changed
+   { git diff --name-only --diff-filter=d HEAD; git ls-files --others --exclude-standard; } | sort -u > /tmp/preflight-changed
    grep -E '\.(ts|tsx|mjs|js|css|json)$' /tmp/preflight-changed | grep -vE '^(dist|src-tauri/gen|src-tauri/target|node_modules)/' | xargs -r bunx prettier --check
    grep -E '\.rs$' /tmp/preflight-changed | xargs -r rustfmt --edition 2024 --check
    ```

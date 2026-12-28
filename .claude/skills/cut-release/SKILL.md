@@ -212,9 +212,11 @@ updates, and `brew upgrade --cask realtime-pdf` installs it. Report the version,
   re-run just the tap job with `gh run rerun "$RUN_ID" --failed`, or fix the cask in the tap repo by
   hand.
 
-- **macOS "app is damaged / unidentified developer" after install.** Expected for an
-  ad-hoc-signed build; clear the quarantine bit:
-  `sudo xattr -d com.apple.quarantine "/Applications/Realtime PDF.app"`.
+- **macOS "app is damaged / unidentified developer" after install.** Releases are Developer ID
+  signed and notarized, so this should not happen. Check the release run's
+  "Notarize and staple the disk image, then verify signing" step, and check the downloaded app with
+  `spctl -a -vvv -t exec "/Applications/Realtime PDF.app"`, which should report
+  `Notarized Developer ID`.
 
 - **In-app updater doesn't offer the update.** It reads `releases/latest/download/latest.json`, so
   the release must be the *latest, non-draft, non-prerelease* one and must include `latest.json`.

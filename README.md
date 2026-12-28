@@ -28,12 +28,6 @@ Realtime PDF watches a target PDF file, reloads it when the file changes on disk
 brew install --cask dickwu/tap/realtime-pdf
 ```
 
-### If macOS says the app is damaged or cannot be opened
-
-```bash
-sudo xattr -d com.apple.quarantine /Applications/Realtime\ PDF.app/
-```
-
 ## Usage
 
 1. Open the app.

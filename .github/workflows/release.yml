@@ -5,28 +5,52 @@ on:
     tags:
       - "v*"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   publish-tauri:
     permissions:
       contents: write
     strategy:
       fail-fast: false
+      # One physical MacBook runner: macOS jobs must not overlap.
+      max-parallel: 1
       matrix:
         include:
           - platform: macos-latest
             target: aarch64-apple-darwin
           - platform: macos-latest
             target: x86_64-apple-darwin
-    runs-on: ${{ matrix.platform }}
+    runs-on: [self-hosted, macOS, ARM64, realtime-pdf-mac]
+    # A hung job would otherwise block the other macOS target for 6 hours.
+    # Time spent waiting for a runner does not count.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: true
 
-      - uses: oven-sh/setup-bun@v2
+      - name: Prefer rustup cargo and a persistent target dir
+        shell: bash
+        run: |
+          mkdir -p "$HOME/actions-runner-realtime-pdf/cache/cargo-target"
+          echo "CARGO_TARGET_DIR=$HOME/actions-runner-realtime-pdf/cache/cargo-target" >> "$GITHUB_ENV"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Bun (self-hosted, isolated from the owner's ~/.bun)
+        uses: oven-sh/setup-bun@v2
+        env:
+          # The action installs into $HOME/.bun. On the self-hosted Mac that would
+          # replace the bun of its owner, so install into the job temp dir instead.
+          HOME: ${{ runner.temp }}
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -44,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           # Sign with "Developer ID Application: PEILIN WU (576B5B7T4U)" and notarize.
-          # Never use the GFIT identity (435G8DAVFP).
+          # Never use the GFIT identity (435G8DAVFP) that is also in the login keychain.
           #
           # Do not hand APPLE_CERTIFICATE to Tauri: its bundler creates its own
           # keychain in ~/Library/Keychains and appends it to the user keychain
@@ -143,6 +167,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # tauri-action defaults this to 'true' so GitHub-hosted Macs get a
+          # Finder-styled DMG. That AppleScript times out with -1712 on this
+          # self-hosted runner when the screen is locked. 'false' lets the
+          # bundler see CI=true and pass --skip-jenkins to bundle_dmg.sh.
+          TAURI_BUNDLER_DMG_IGNORE_CI: 'false'
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Realtime PDF v__VERSION__"
@@ -162,7 +191,7 @@ jobs:
           # packs the stapled .app into the updater .app.tar.gz. It does not
           # notarize the .dmg, so do that here and replace the .dmg that
           # tauri-action already uploaded.
-          bundle="src-tauri/target/${{ matrix.target }}/release/bundle"
+          bundle="${CARGO_TARGET_DIR:-src-tauri/target}/${{ matrix.target }}/release/bundle"
           app="$bundle/macos/Realtime PDF.app"
           dmg="$(ls "$bundle"/dmg/*.dmg | head -n 1)"
           identity="$APPLE_SIGNING_IDENTITY"
@@ -225,6 +254,8 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          # Never touch the user keychain search list. Only delete this job's
+          # temporary keychain and the notarization key.
           dir="$RUNNER_TEMP/realtime-pdf-devid-signing"
           if [ -d "$dir" ]; then
             security delete-keychain "$dir/realtime-pdf-ci-signing.keychain-db" 2>/dev/null || true
@@ -237,6 +268,43 @@ jobs:
             diff "$RUNNER_TEMP/realtime-pdf-keychain-search-list-before.txt" <(security list-keychains -d user) \
               && echo "User keychain search list unchanged."
           fi
+
+      - name: Clean self-hosted build artifacts
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          echo "Disk before cleanup:"
+          df -h "$HOME" || true
+
+          # Workspace outputs. Do not touch shared tool caches outside the
+          # workspace (~/.cargo registry, rustup, bun cache).
+          rm -rf \
+            node_modules \
+            .next \
+            out \
+            dist \
+            src-tauri/target \
+            src-tauri/gen
+
+          # Packaged app/DMG artifacts live in CARGO_TARGET_DIR. Remove only
+          # those bundles; keep the Rust incremental compile cache.
+          target_dir="${CARGO_TARGET_DIR:-$HOME/actions-runner-realtime-pdf/cache/cargo-target}"
+          if [ -d "$target_dir" ]; then
+            find "$target_dir" -type d -name bundle -print0 2>/dev/null |
+              while IFS= read -r -d '' b; do
+                rm -rf "$b"
+              done
+            find "$target_dir" \( -name '*.app' -o -name '*.dmg' -o -name '*.tar.gz' -o -name '*.sig' \) -print0 2>/dev/null |
+              while IFS= read -r -d '' f; do
+                rm -rf "$f"
+              done
+          fi
+
+          echo "Disk after cleanup:"
+          df -h "$HOME" || true
+          exit 0
 
   update-homebrew-tap:
     needs: publish-tauri
@@ -275,6 +343,10 @@ jobs:
           INTEL_FILE="$(basename "$(find /tmp/realtime-pdf-assets -type f -name '*x64*.dmg' | head -n 1)")"
           ARM_SHA="$(sha256sum "/tmp/realtime-pdf-assets/${ARM_FILE}" | awk '{print $1}')"
           INTEL_SHA="$(sha256sum "/tmp/realtime-pdf-assets/${INTEL_FILE}" | awk '{print $1}')"
+          if [ -z "$ARM_SHA" ] || [ -z "$INTEL_SHA" ] || [ "$ARM_SHA" = "$INTEL_SHA" ]; then
+            echo "::error::ARM64 and x64 DMG SHA256 values are missing or identical; download likely failed"
+            exit 1
+          fi
 
           cat > /tmp/homebrew-tap/Casks/realtime-pdf.rb <<EOF
           cask "realtime-pdf" do
@@ -309,6 +381,13 @@ jobs:
             ]
           end
           EOF
+          # Remove heredoc indentation
+          sed -i 's/^          //' /tmp/homebrew-tap/Casks/realtime-pdf.rb
+          if grep -q 'xattr' /tmp/homebrew-tap/Casks/realtime-pdf.rb; then
+            echo "::error::cask still contains a quarantine/xattr caveat"
+            exit 1
+          fi
+          cat /tmp/homebrew-tap/Casks/realtime-pdf.rb
 
       - name: Commit and push tap changes
         run: |

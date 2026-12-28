@@ -3,9 +3,10 @@
   "private": true,
   "version": "0.1.18",
   "scripts": {
+    "postinstall": "bun scripts/copy-pdf-assets.mjs",
     "dev": "bun --bun next dev --turbopack",
-    "dev:tauri": "bun scripts/tauri-before-dev.mjs",
-    "build": "bun --bun next build --turbopack",
+    "dev:tauri": "bun scripts/copy-pdf-assets.mjs && bun scripts/tauri-before-dev.mjs",
+    "build": "bun scripts/copy-pdf-assets.mjs && bun --bun next build --turbopack",
     "lint": "oxlint",
     "start": "next start",
     "tauri": "tauri",
@@ -13,7 +14,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@embedpdf/react-pdf-viewer": "^2.15.1",
+    "@file-viewer/react": "^3.4.3",
+    "@file-viewer/renderer-pdf": "^3.4.3",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-store": "^2.5.1",

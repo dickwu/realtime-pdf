@@ -2,27 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_WATCH_HISTORY,
   type WatchHistoryEntry,
-  appendRevision,
   clampZoom,
   displayNameFromPath,
   removeWatchHistoryEntry,
   upsertWatchHistoryEntry,
   zoomPercentage,
 } from "@/lib/pdf";
-
-describe("appendRevision", () => {
-  it("adds the revision as a query string when none exists", () => {
-    expect(appendRevision("asset://report.pdf", 4)).toBe(
-      "asset://report.pdf?rev=4",
-    );
-  });
-
-  it("appends the revision when a query string already exists", () => {
-    expect(appendRevision("asset://report.pdf?foo=1#page=2", 9)).toBe(
-      "asset://report.pdf?foo=1&rev=9#page=2",
-    );
-  });
-});
 
 describe("displayNameFromPath", () => {
   it("uses the last path segment for unix paths", () => {
@@ -36,9 +21,9 @@ describe("displayNameFromPath", () => {
 
 describe("clampZoom", () => {
   it("keeps zoom inside the supported range", () => {
-    expect(clampZoom(0.3)).toBe(0.6);
+    expect(clampZoom(0.1)).toBe(0.2);
     expect(clampZoom(1.25)).toBe(1.25);
-    expect(clampZoom(9)).toBe(5);
+    expect(clampZoom(9)).toBe(3);
   });
 
   it("falls back to the default zoom for invalid numbers", () => {

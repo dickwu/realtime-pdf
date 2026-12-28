@@ -66,8 +66,7 @@ function renderSheet(
     },
     isCheckingHistory: false,
     historyError: null,
-    onSelectHistory: vi.fn(),
-    onRemoveHistory: vi.fn(),
+    onOpenHistory: vi.fn(),
     currentHistoryEntry: invoice,
     templateCandidates: [],
     copySourcePath: "",
@@ -79,7 +78,6 @@ function renderSheet(
     onToggleHook: vi.fn(),
     hookStatuses: {},
     hookPathStatuses: {},
-    nowMs: NOW,
     updateCheckerSlot: <span>v9.9.9</span>,
     ...overrides,
   };
@@ -104,8 +102,7 @@ describe("SettingsSheet", () => {
     const dialog = screen.getByRole("dialog", { name: "Settings" });
     expect(dialog).toBeTruthy();
     expect(screen.getByText("invoice.pdf", { selector: "div" })).toBeTruthy();
-    // The hero and the recents row both carry the full path as a title.
-    expect(screen.getAllByTitle(invoice.path)[0].textContent).toBe(
+    expect(screen.getByTitle(invoice.path).textContent).toBe(
       "~/Sites/app/storage/app/invoice.pdf",
     );
     expect(screen.getByText("Watching for changes")).toBeTruthy();
@@ -292,33 +289,12 @@ describe("SettingsSheet", () => {
     fireEvent.click(enabledCopy);
   });
 
-  it("lists recent PDFs, opens the ones that exist, and marks the rest", () => {
+  it("summarizes missing PDFs and opens the shared history switcher", () => {
     const props = renderSheet();
-
-    expect(screen.getByText("Watching now")).toBeTruthy();
-    expect(screen.getByText("Missing")).toBeTruthy();
-    expect(screen.getByText("2 hooks")).toBeTruthy();
-    expect(screen.getByText("3m ago")).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Files that can't be found stay listed until you remove them.",
-      ),
-    ).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Watch report.pdf" }));
-    expect(props.onSelectHistory).toHaveBeenCalledWith(report.path);
-
-    // Neither the current PDF nor a missing one is offered as a button.
-    expect(
-      screen.queryByRole("button", { name: "Watch invoice.pdf" }),
-    ).toBeNull();
-    expect(screen.queryByRole("button", { name: "Watch gone.pdf" })).toBeNull();
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Remove gone.pdf from recents" }),
-    );
-    expect(props.onRemoveHistory).toHaveBeenCalledWith(missing.path);
-    expect(props.onSelectHistory).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("3 recent PDFs · 1 missing")).toBeTruthy();
+    expect(screen.queryByText("gone.pdf")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open history" }));
+    expect(props.onOpenHistory).toHaveBeenCalledTimes(1);
   });
 
   it("closes on Escape and via the close button", () => {

@@ -4,12 +4,11 @@ import {
   type CSSProperties,
   type MouseEventHandler,
   type ReactNode,
-  useState,
 } from "react";
 import {
   BoltIcon,
   ChevronDown,
-  FitIcon,
+  RefreshIcon,
   FolderIcon,
   GearIcon,
   MinusIcon,
@@ -30,6 +29,8 @@ type ToolbarButtonProps = {
   style?: CSSProperties;
   ariaLabel?: string;
   ariaExpanded?: boolean;
+  ariaHasPopup?: "dialog";
+  ariaPressed?: boolean;
 };
 
 export function ToolbarButton({
@@ -41,14 +42,9 @@ export function ToolbarButton({
   style,
   ariaLabel,
   ariaExpanded,
+  ariaHasPopup,
+  ariaPressed,
 }: ToolbarButtonProps) {
-  const [hover, setHover] = useState(false);
-  const background = active
-    ? "var(--accent)"
-    : hover
-      ? "var(--btn-hover)"
-      : "transparent";
-
   return (
     <button
       type="button"
@@ -57,8 +53,9 @@ export function ToolbarButton({
       title={title}
       aria-label={ariaLabel ?? title}
       aria-expanded={ariaExpanded}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
+      aria-haspopup={ariaHasPopup}
+      aria-pressed={ariaPressed}
+      className="rtpdf-toolbar-button"
       style={{
         height: 26,
         minWidth: 26,
@@ -68,7 +65,9 @@ export function ToolbarButton({
         alignItems: "center",
         justifyContent: "center",
         gap: 5,
-        background,
+        background: active ? "var(--accent)" : "transparent",
+        flexShrink: 0,
+        whiteSpace: "nowrap",
         color: active ? "#fff" : "var(--ink)",
         border: "none",
         cursor: disabled ? "default" : "pointer",
@@ -155,7 +154,7 @@ export function StatusPill({ tone, label }: StatusPillProps) {
 type ZoomGroupProps = {
   zoomPercent: number;
   onZoom: (direction: -1 | 1) => void;
-  onFit: () => void;
+  onFit: (mode: "width" | "contain") => void;
   disabled?: boolean;
 };
 
@@ -181,7 +180,8 @@ export function ZoomGroup({
     >
       <ToolbarButton
         onClick={() => onZoom(-1)}
-        title="Zoom out"
+        title="Zoom out (⌘−)"
+        ariaLabel="Zoom out"
         disabled={disabled}
         style={{ height: 24, minWidth: 22, padding: "0 4px" }}
       >
@@ -200,7 +200,8 @@ export function ZoomGroup({
       </div>
       <ToolbarButton
         onClick={() => onZoom(1)}
-        title="Zoom in"
+        title="Zoom in (⌘+)"
+        ariaLabel="Zoom in"
         disabled={disabled}
         style={{ height: 24, minWidth: 22, padding: "0 4px" }}
       >
@@ -211,12 +212,20 @@ export function ZoomGroup({
         aria-hidden="true"
       />
       <ToolbarButton
-        onClick={onFit}
+        onClick={() => onFit("width")}
+        title="Fit width"
+        disabled={disabled}
+        style={{ height: 24, padding: "0 6px", fontSize: 11.5 }}
+      >
+        Fit Width
+      </ToolbarButton>
+      <ToolbarButton
+        onClick={() => onFit("contain")}
         title="Fit page"
         disabled={disabled}
-        style={{ height: 24, minWidth: 22, padding: "0 6px" }}
+        style={{ height: 24, padding: "0 6px", fontSize: 11.5 }}
       >
-        <FitIcon />
+        Fit Page
       </ToolbarButton>
     </div>
   );
@@ -318,8 +327,14 @@ type ToolbarProps = {
   recentsCount: number;
   zoomPercent: number;
   onZoom: (direction: -1 | 1) => void;
-  onFit: () => void;
+  onFit: (mode: "width" | "contain") => void;
   zoomDisabled: boolean;
+  thumbnails: boolean;
+  onToggleThumbnails: () => void;
+  onSearch: () => void;
+  onPrint: () => void;
+  onReload: () => void;
+  onOpen: () => void;
   showStatusPill: boolean;
   statusTone: ToolbarStatusTone;
   statusLabel: string;
@@ -340,6 +355,12 @@ export default function Toolbar({
   onZoom,
   onFit,
   zoomDisabled,
+  thumbnails,
+  onToggleThumbnails,
+  onSearch,
+  onPrint,
+  onReload,
+  onOpen,
   showStatusPill,
   statusTone,
   statusLabel,
@@ -349,7 +370,11 @@ export default function Toolbar({
   onToggleSettings,
   recentsSlot,
 }: ToolbarProps) {
-  const dark = theme === "dark";
+  const themeTitle = {
+    light: "Switch to dark mode",
+    dark: "Follow system appearance",
+    system: "Switch to light mode",
+  }[theme];
 
   return (
     <div
@@ -359,7 +384,7 @@ export default function Toolbar({
         flexShrink: 0,
         display: "flex",
         alignItems: "center",
-        gap: 8,
+        gap: 5,
         padding: "0 12px",
         background: "var(--toolbar-bg)",
         backdropFilter: "blur(40px) saturate(180%)",
@@ -381,15 +406,23 @@ export default function Toolbar({
         }}
       />
 
+      <ToolbarButton
+        onClick={onOpen}
+        title="Open PDF (⌘O)"
+        ariaLabel="Open file"
+      >
+        <FolderIcon /> Open
+      </ToolbarButton>
       <div style={{ position: "relative" }}>
         <ToolbarButton
           onClick={onToggleRecents}
           active={recentsOpen}
-          title="Recent PDFs"
+          title="Recent PDFs (⌘K or ⌘P)"
+          ariaLabel="Recent PDFs"
+          ariaHasPopup="dialog"
           ariaExpanded={recentsOpen}
         >
-          <FolderIcon />
-          <span>Recents</span>
+          <span>History</span>
           {recentsCount > 0 ? (
             <span
               style={{
@@ -420,7 +453,10 @@ export default function Toolbar({
         }}
       >
         {fileName ? (
-          <FileBadge fileName={fileName} watching={fileWatching} />
+          <FileBadge
+            fileName={fileName}
+            watching={fileWatching && !showStatusPill}
+          />
         ) : (
           <span style={{ fontSize: 13, color: "var(--ink-muted)" }}>
             No file watched
@@ -428,6 +464,35 @@ export default function Toolbar({
         )}
       </div>
 
+      <ToolbarButton
+        onClick={onReload}
+        disabled={!fileWatching}
+        title="Reload PDF (⌘R)"
+        ariaLabel="Reload PDF"
+      >
+        <RefreshIcon />
+      </ToolbarButton>
+      <ToolbarButton
+        onClick={onToggleThumbnails}
+        active={thumbnails}
+        ariaPressed={thumbnails}
+        disabled={zoomDisabled}
+        title="Page thumbnails"
+      >
+        <svg
+          aria-hidden="true"
+          width="15"
+          height="15"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinejoin="round"
+        >
+          <rect x="1.5" y="1.5" width="13" height="13" rx="2" />
+          <path d="M7 1.5v13 M3.5 4h1.5v2H3.5z M3.5 9H5v2H3.5z" />
+        </svg>
+      </ToolbarButton>
       <ZoomGroup
         zoomPercent={zoomPercent}
         onZoom={onZoom}
@@ -435,22 +500,76 @@ export default function Toolbar({
         disabled={zoomDisabled}
       />
 
+      <ToolbarButton
+        onClick={onSearch}
+        disabled={zoomDisabled}
+        title="Find in PDF (⌘F)"
+        ariaLabel="Find in PDF"
+      >
+        <svg
+          aria-hidden="true"
+          width="15"
+          height="15"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        >
+          <circle cx="6.5" cy="6.5" r="4.8" />
+          <path d="M10 10l4.2 4.2" />
+        </svg>
+      </ToolbarButton>
+      <ToolbarButton
+        onClick={onPrint}
+        disabled={zoomDisabled}
+        title="Print PDF"
+      >
+        <svg
+          aria-hidden="true"
+          width="15"
+          height="15"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.25"
+          strokeLinejoin="round"
+        >
+          <path d="M4 5V1.5h8V5 M4 11H1.5V5h13v6H12 M4 9h8v5.5H4z M11 7h1.5" />
+        </svg>
+      </ToolbarButton>
+
       {showStatusPill ? (
         <StatusPill tone={statusTone} label={statusLabel} />
       ) : null}
 
-      <ToolbarButton
-        onClick={onToggleTheme}
-        title={dark ? "Switch to light mode" : "Switch to dark mode"}
-      >
-        {dark ? <SunIcon /> : <MoonIcon />}
+      <ToolbarButton onClick={onToggleTheme} title={themeTitle}>
+        {theme === "light" ? (
+          <MoonIcon />
+        ) : theme === "system" ? (
+          <SunIcon />
+        ) : (
+          <svg
+            aria-hidden="true"
+            width="14"
+            height="14"
+            viewBox="0 0 14 14"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.25"
+          >
+            <circle cx="7" cy="7" r="5.5" />
+            <path d="M7 1.5a5.5 5.5 0 0 1 0 11Z" fill="currentColor" />
+          </svg>
+        )}
       </ToolbarButton>
 
       <ToolbarButton
         onClick={onToggleSettings}
         active={settingsOpen}
         ariaExpanded={settingsOpen}
-        title="Settings"
+        title="Settings (⌘,)"
+        ariaLabel="Settings"
       >
         <GearIcon />
       </ToolbarButton>

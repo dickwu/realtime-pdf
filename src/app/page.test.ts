@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
 import Home from "@/app/page";
+import type PdfViewer from "@/components/PdfViewer";
 
 const listenMock = vi.fn();
 const invokeMock = vi.fn();
@@ -18,12 +19,35 @@ const storeGetMock = vi.fn();
 const storeSetMock = vi.fn();
 const storeCloseMock = vi.fn();
 
-const viewerPropsLog: Array<Record<string, unknown>> = [];
+const unlistenDrag = vi.fn();
+type DropHandler = (event: {
+  payload: { type: string; paths?: string[] };
+}) => void;
+const onDragDropEvent = vi
+  .fn<(handler: DropHandler) => Promise<() => void>>()
+  .mockResolvedValue(unlistenDrag);
+const viewerController = {
+  zoomIn: vi.fn(async () => null),
+  zoomOut: vi.fn(async () => null),
+  applyViewState: vi.fn(async () => null),
+  subscribe: vi.fn(() => () => {}),
+  getSearchState: vi.fn(() => null),
+  fitToView: vi.fn(async () => null),
+  printRenderedHtml: vi.fn(async () => undefined),
+  clearDocumentSearch: vi.fn(async () => null),
+  searchDocument: vi.fn(async () => null),
+};
+
+type ViewerProps = React.ComponentProps<typeof PdfViewer>;
+const viewerPropsLog: ViewerProps[] = [];
 
 vi.mock("@tauri-apps/api/core", () => ({
-  convertFileSrc: vi.fn((path: string) => `asset://${path}`),
   invoke: (...args: unknown[]) => invokeMock(...args),
   isTauri: vi.fn(() => true),
+}));
+
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({ onDragDropEvent }),
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -59,19 +83,20 @@ vi.mock("@tauri-apps/plugin-process", () => ({
 }));
 
 vi.mock("@/components/PdfViewer", () => ({
-  default: function MockPdfViewer(props: Record<string, unknown>) {
+  default: function MockPdfViewer(props: ViewerProps) {
     viewerPropsLog.push(props);
+    React.useImperativeHandle(
+      props.viewerRef as React.Ref<Partial<typeof viewerController>>,
+      () => viewerController,
+      [],
+    );
 
     return React.createElement(
       "button",
       {
         type: "button",
         "data-testid": "mock-pdf-viewer",
-        onClick: () => {
-          const onScrollChange = props.onScrollChange as
-            ((offset: { x: number; y: number }) => void) | undefined;
-          onScrollChange?.({ x: 33, y: 480 });
-        },
+        onClick: () => props.onScrollChange({ x: 33, y: 480 }),
       },
       "Mock viewer",
     );
@@ -166,11 +191,10 @@ describe("Home scroll restoration", () => {
 
     vi.useFakeTimers();
 
-    const onScrollChange = viewerPropsLog.at(-1)?.onScrollChange as
-      ((offset: { x: number; y: number }) => void) | undefined;
+    const { onScrollChange } = viewerPropsLog.at(-1)!;
 
     act(() => {
-      onScrollChange?.({ x: 33, y: 480 });
+      onScrollChange({ x: 33, y: 480 });
       vi.runAllTimers();
     });
 
@@ -180,6 +204,155 @@ describe("Home scroll restoration", () => {
     expect(storeSetMock).toHaveBeenCalledWith("scrollOffsets", {
       "/tmp/report.pdf": { x: 33, y: 480 },
     });
+  });
+});
+
+describe("Home document controls", () => {
+  const path = "/tmp/Draft.PDF";
+  const fileName = "Draft.PDF";
+  const bytes = new ArrayBuffer(8);
+  const commandKey = (key: string, target: HTMLElement = document.body) =>
+    fireEvent.keyDown(target, { key, metaKey: true });
+  const dropEvent = (type: string, paths?: string[]) => {
+    const handler = onDragDropEvent.mock.calls.at(-1)![0];
+    act(() => handler({ payload: { type, paths } }));
+  };
+
+  beforeEach(() => {
+    viewerPropsLog.length = 0;
+    listenMock.mockReset().mockResolvedValue(() => {});
+    storeGetMock.mockReset();
+    storeSetMock.mockReset();
+    storeCloseMock.mockReset();
+    invokeMock.mockReset().mockImplementation(async (command: string) => {
+      if (command === "watch_pdf_path")
+        return { path, fileName, revision: 42, lastModifiedMs: null };
+      if (command === "read_pdf_bytes") return bytes;
+      if (command === "pick_pdf_path") return null;
+      return [];
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  async function restorePdf() {
+    storeGetMock.mockImplementation((key) =>
+      key === "watchPath" ? path : undefined,
+    );
+    render(React.createElement(Home));
+    await screen.findByTestId("mock-pdf-viewer");
+  }
+
+  it("opens a recent PDF directly from the empty state and supplies the binary reader", async () => {
+    storeGetMock.mockImplementation((key) =>
+      key === "watchHistory"
+        ? [
+            {
+              path,
+              fileName,
+              lastOpenedAt: new Date().toISOString(),
+              hooks: [],
+            },
+          ]
+        : undefined,
+    );
+    render(React.createElement(Home));
+    fireEvent.click(await screen.findByRole("button", { name: /Draft\.PDF/ }));
+    await screen.findByTestId("mock-pdf-viewer");
+    expect(invokeMock).toHaveBeenCalledWith("watch_pdf_path", { path });
+    const viewer = viewerPropsLog.at(-1)!;
+    expect(viewer.path).toBe(path);
+    expect(await viewer.readBytes(path)).toBe(bytes);
+    expect(invokeMock).toHaveBeenCalledWith("read_pdf_bytes", { path });
+  });
+
+  it("watches a dropped PDF from the empty state, ignores other files and unregisters on unmount", async () => {
+    const { unmount } = render(React.createElement(Home));
+    await waitFor(() => expect(onDragDropEvent).toHaveBeenCalled());
+    dropEvent("drop", ["/tmp/notes.txt"]);
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "watch_pdf_path",
+      expect.anything(),
+    );
+    dropEvent("enter", [path]);
+    expect(screen.getByText("Drop to watch PDF")).toBeTruthy();
+    dropEvent("leave");
+    expect(screen.queryByText("Drop to watch PDF")).toBeNull();
+    dropEvent("enter", [path]);
+    dropEvent("drop", [path]);
+    expect(screen.queryByText("Drop to watch PDF")).toBeNull();
+    await screen.findByTestId("mock-pdf-viewer");
+    expect(invokeMock).toHaveBeenCalledWith("watch_pdf_path", { path });
+    unlistenDrag.mockClear();
+    unmount();
+    await waitFor(() => expect(unlistenDrag).toHaveBeenCalledTimes(1));
+  });
+
+  it.each(["k", "p"])("opens searchable history with ⌘%s", async (key) => {
+    render(React.createElement(Home));
+    commandKey(key);
+    const search = await screen.findByRole("combobox", {
+      name: "Search history",
+    });
+    expect(document.activeElement).toBe(search);
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "PDF history" })).toBeNull();
+  });
+
+  it("opens the picker and Settings with shortcuts, leaving editable controls alone", async () => {
+    render(React.createElement(Home));
+    commandKey("o");
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("pick_pdf_path"),
+    );
+    commandKey(",");
+    const input = await screen.findByLabelText("Watched PDF path");
+    for (const key of ["o", "k", "p", ",", "f", "r", "+", "-", "0"]) {
+      expect(commandKey(key, input)).toBe(true);
+    }
+    expect(
+      invokeMock.mock.calls.filter(([name]) => name === "pick_pdf_path"),
+    ).toHaveLength(1);
+    expect(screen.queryByRole("dialog", { name: "PDF history" })).toBeNull();
+  });
+
+  it("routes zoom, fit and print to the live PDF controller", async () => {
+    await restorePdf();
+    commandKey("+");
+    commandKey("-");
+    commandKey("0");
+    expect(viewerController.zoomIn).toHaveBeenCalledOnce();
+    expect(viewerController.zoomOut).toHaveBeenCalledOnce();
+    expect(viewerController.applyViewState).toHaveBeenCalledWith({ scale: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Fit width" }));
+    fireEvent.click(screen.getByRole("button", { name: "Fit page" }));
+    expect(viewerController.fitToView).toHaveBeenCalledWith("width");
+    expect(viewerController.fitToView).toHaveBeenCalledWith("contain");
+    fireEvent.click(screen.getByRole("button", { name: "Print PDF" }));
+    expect(viewerController.printRenderedHtml).toHaveBeenCalledOnce();
+  });
+
+  it("reloads the watched file with ⌘R and opens Find with ⌘F", async () => {
+    await restorePdf();
+    const revision = viewerPropsLog.at(-1)?.revision;
+    commandKey("r");
+    expect(viewerPropsLog.at(-1)?.revision).not.toBe(revision);
+    expect(viewerPropsLog.at(-1)?.path).toBe(path);
+    commandKey("f");
+    const find = await screen.findByLabelText("Find in PDF", {
+      selector: "input",
+    });
+    expect(document.activeElement).toBe(find);
+    expect(commandKey("r", find)).toBe(true);
+    fireEvent.change(find, { target: { value: "summary" } });
+    fireEvent.keyDown(find, { key: "Enter" });
+    expect(viewerController.searchDocument).toHaveBeenCalledWith("summary");
+    fireEvent.keyDown(find, { key: "Escape" });
+    expect(screen.queryByRole("search")).toBeNull();
+    expect(viewerController.clearDocumentSearch).toHaveBeenCalled();
   });
 });
 
@@ -461,9 +634,9 @@ describe("Home update checks and error messages", () => {
     render(React.createElement(Home));
 
     expect(
-      await screen.findByText(
-        "Unable to restore saved viewer preferences: settings.json is corrupt",
-      ),
+      await screen.findByRole("button", {
+        name: "Unable to restore saved viewer preferences: settings.json is corrupt",
+      }),
     ).toBeTruthy();
   });
 });

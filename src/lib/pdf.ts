@@ -1,7 +1,6 @@
 export const DEFAULT_ZOOM = 1;
-export const MIN_ZOOM = 0.6;
-export const MAX_ZOOM = 5;
-export const ZOOM_STEP = 0.1;
+export const MIN_ZOOM = 0.2;
+export const MAX_ZOOM = 3;
 export const DEFAULT_HOOK_EXECUTION_PATH = "~";
 export const ZERO_SCROLL_OFFSET = { x: 0, y: 0 } as const;
 export const MAX_WATCH_HISTORY = 50;
@@ -20,12 +19,7 @@ export type WatchHook = {
 };
 
 export type HookRuntimeState =
-  | "idle"
-  | "watching"
-  | "running"
-  | "success"
-  | "error"
-  | "disabled";
+  "idle" | "watching" | "running" | "success" | "error" | "disabled";
 
 export type HookStatus = {
   hookId: string;
@@ -59,13 +53,6 @@ export function normalizeScrollOffset(
       : ZERO_SCROLL_OFFSET.y;
 
   return { x, y };
-}
-
-export function appendRevision(url: string, revision: number): string {
-  const [base, hash = ""] = url.split("#");
-  const separator = base.includes("?") ? "&" : "?";
-  const nextUrl = `${base}${separator}rev=${revision}`;
-  return hash ? `${nextUrl}#${hash}` : nextUrl;
 }
 
 export function displayNameFromPath(path: string): string {

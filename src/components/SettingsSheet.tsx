@@ -10,7 +10,7 @@ import {
 } from "react";
 import { CloseIcon, PlusIcon, TrashIcon } from "@/components/Icons";
 import type { ToolbarStatusTone } from "@/components/Toolbar";
-import { formatLastOpenedRelative, shrinkPath } from "@/lib/theme";
+import { shrinkPath } from "@/lib/theme";
 import type {
   HistoryPathStatus,
   HookRuntimeState,
@@ -105,8 +105,7 @@ type SettingsSheetProps = {
   historyStatuses: Record<string, HistoryPathStatus>;
   isCheckingHistory: boolean;
   historyError: string | null;
-  onSelectHistory: (path: string) => void;
-  onRemoveHistory: (path: string) => void;
+  onOpenHistory: () => void;
   currentHistoryEntry: WatchHistoryEntry | null;
   templateCandidates: WatchHistoryEntry[];
   copySourcePath: string;
@@ -118,7 +117,6 @@ type SettingsSheetProps = {
   onToggleHook: (hookId: string, nextEnabled: boolean) => void;
   hookStatuses: Record<string, HookStatus>;
   hookPathStatuses: Record<string, HistoryPathStatus>;
-  nowMs: number;
   updateCheckerSlot?: ReactNode;
 };
 
@@ -138,8 +136,7 @@ export default function SettingsSheet({
   historyStatuses,
   isCheckingHistory,
   historyError,
-  onSelectHistory,
-  onRemoveHistory,
+  onOpenHistory,
   currentHistoryEntry,
   templateCandidates,
   copySourcePath,
@@ -151,7 +148,6 @@ export default function SettingsSheet({
   onToggleHook,
   hookStatuses,
   hookPathStatuses,
-  nowMs,
   updateCheckerSlot,
 }: SettingsSheetProps) {
   const panelRef = useRef<HTMLElement>(null);
@@ -171,9 +167,9 @@ export default function SettingsSheet({
   if (!open) return null;
 
   const isBusy = isPicking || isWatchingPath;
-  const anyMissing = watchHistory.some(
+  const missingCount = watchHistory.filter(
     (entry) => historyStatuses[entry.path]?.exists === false,
-  );
+  ).length;
 
   return (
     <aside
@@ -331,52 +327,28 @@ export default function SettingsSheet({
           </Section>
 
           <Section
-            title="Recent PDFs"
+            title="History"
             hint={
-              anyMissing
-                ? "Files that can't be found stay listed until you remove them."
-                : undefined
+              isCheckingHistory
+                ? "Checking saved paths…"
+                : watchHistory.length
+                  ? pluralize(watchHistory.length, "recent PDF") +
+                    (missingCount ? " · " + missingCount + " missing" : "")
+                  : "No recent PDFs yet."
             }
             action={
-              isCheckingHistory ? (
-                <span style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
-                  Checking…
-                </span>
-              ) : null
+              <PillButton onClick={onOpenHistory}>Open history</PillButton>
             }
           >
             {historyError ? (
-              <p
-                style={{
-                  margin: "0 0 10px",
-                  color: "var(--danger)",
-                  fontSize: 12,
-                  lineHeight: 1.45,
-                }}
-              >
+              <p role="alert" style={{ fontSize: 12, color: "var(--danger)" }}>
                 {historyError}
               </p>
-            ) : null}
-
-            {watchHistory.length === 0 ? (
-              <Quiet>
-                Nothing yet. Every PDF you watch is remembered here, together
-                with its hooks.
-              </Quiet>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                {watchHistory.map((entry) => (
-                  <HistoryRow
-                    key={entry.path}
-                    entry={entry}
-                    isCurrent={entry.path === selectedPdf?.path}
-                    exists={historyStatuses[entry.path]?.exists ?? true}
-                    nowMs={nowMs}
-                    onSelect={onSelectHistory}
-                    onRemove={onRemoveHistory}
-                  />
-                ))}
-              </div>
+              <Quiet>
+                Press ⌘K to switch PDFs. Removing a PDF from history also
+                removes its saved hooks.
+              </Quiet>
             )}
           </Section>
         </div>
@@ -435,7 +407,7 @@ function WatchedPdfHero({
       }}
     >
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-        <PdfChip exists={Boolean(selectedPdf)} size="lg" />
+        <PdfChip exists={Boolean(selectedPdf)} />
         <div style={{ minWidth: 0, flex: 1 }}>
           {selectedPdf ? (
             <>
@@ -860,142 +832,6 @@ function RailStep({
 }
 
 /* ------------------------------------------------------------------ */
-/* Recent PDFs                                                           */
-/* ------------------------------------------------------------------ */
-
-function HistoryRow({
-  entry,
-  isCurrent,
-  exists,
-  nowMs,
-  onSelect,
-  onRemove,
-}: {
-  entry: WatchHistoryEntry;
-  isCurrent: boolean;
-  exists: boolean;
-  nowMs: number;
-  onSelect: (path: string) => void;
-  onRemove: (path: string) => void;
-}) {
-  const interactive = exists && !isCurrent;
-
-  return (
-    <div
-      className={
-        interactive
-          ? "rtpdf-inspector__row rtpdf-inspector__row--interactive"
-          : "rtpdf-inspector__row"
-      }
-      onClick={() => interactive && onSelect(entry.path)}
-      role={interactive ? "button" : undefined}
-      tabIndex={interactive ? 0 : undefined}
-      aria-label={interactive ? `Watch ${entry.fileName}` : undefined}
-      onKeyDown={(event) => {
-        if (interactive && (event.key === "Enter" || event.key === " ")) {
-          event.preventDefault();
-          onSelect(entry.path);
-        }
-      }}
-      style={{
-        position: "relative",
-        display: "grid",
-        gridTemplateColumns: "auto minmax(0, 1fr) auto auto",
-        alignItems: "center",
-        gap: 10,
-        padding: "7px 6px 7px 12px",
-        marginLeft: -12,
-        marginRight: -8,
-        borderRadius: 8,
-        cursor: interactive ? "pointer" : "default",
-        opacity: exists ? 1 : 0.6,
-      }}
-    >
-      {isCurrent ? (
-        // A separate bar rather than a border or inset shadow: those leave a
-        // faint anti-aliased hairline around a rounded row in WebKit.
-        <span
-          aria-hidden="true"
-          style={{
-            position: "absolute",
-            left: 0,
-            top: 9,
-            bottom: 9,
-            width: 2,
-            borderRadius: 1,
-            background: "var(--accent)",
-          }}
-        />
-      ) : null}
-      <PdfChip exists={exists} size="sm" />
-      <div style={{ minWidth: 0 }}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "baseline",
-            gap: 7,
-            minWidth: 0,
-          }}
-        >
-          <span
-            style={{
-              fontSize: 12.5,
-              fontWeight: 600,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {entry.fileName}
-          </span>
-          {isCurrent ? (
-            <span
-              style={{ fontSize: 11, color: "var(--accent)", flexShrink: 0 }}
-            >
-              Watching now
-            </span>
-          ) : null}
-          {!exists ? (
-            <span
-              style={{ fontSize: 11, color: "var(--danger)", flexShrink: 0 }}
-            >
-              Missing
-            </span>
-          ) : null}
-        </div>
-        <PathText path={entry.path} style={{ marginTop: 1, fontSize: 10.5 }} />
-      </div>
-      <div
-        style={{
-          textAlign: "right",
-          fontSize: 11,
-          lineHeight: "15px",
-          color: "var(--ink-muted)",
-          whiteSpace: "nowrap",
-          fontVariantNumeric: "tabular-nums",
-        }}
-      >
-        <div>{pluralize(entry.hooks.length, "hook")}</div>
-        <div style={{ color: "var(--ink-faint)" }}>
-          {formatLastOpenedRelative(entry.lastOpenedAt, nowMs)}
-        </div>
-      </div>
-      <IconButton
-        className="rtpdf-inspector__row-remove"
-        onClick={(event) => {
-          event.stopPropagation();
-          onRemove(entry.path);
-        }}
-        label={`Remove ${entry.fileName} from recents`}
-        size={22}
-      >
-        <TrashIcon />
-      </IconButton>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
 /* Primitives                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -1070,17 +906,15 @@ function Quiet({ children }: { children: ReactNode }) {
   );
 }
 
-function PdfChip({ exists, size }: { exists: boolean; size: "sm" | "lg" }) {
-  const large = size === "lg";
+function PdfChip({ exists }: { exists: boolean }) {
   return (
     <span
       aria-hidden="true"
       style={{
-        width: large ? 24 : 16,
-        height: large ? 30 : 20,
-        borderRadius: large ? 4 : 3,
+        width: 24,
+        height: 30,
+        borderRadius: 4,
         flexShrink: 0,
-        marginTop: large ? 0 : 1,
         background: exists
           ? "linear-gradient(180deg, #ff8a7e 0%, #e3493b 100%)"
           : "var(--muted-bg)",
@@ -1088,7 +922,7 @@ function PdfChip({ exists, size }: { exists: boolean; size: "sm" | "lg" }) {
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
-        fontSize: large ? 7.5 : 6,
+        fontSize: 7.5,
         fontWeight: 800,
         letterSpacing: 0.3,
         boxShadow: exists ? "inset 0 0.5px 0 rgba(255,255,255,0.4)" : "none",

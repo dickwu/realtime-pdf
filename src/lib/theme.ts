@@ -1,4 +1,4 @@
-export type Theme = "light" | "dark";
+export type Theme = "light" | "dark" | "system";
 
 export const ACCENT_COLOR = "#0a84ff";
 
@@ -78,7 +78,7 @@ export function themeVars(theme: Theme): ThemeVars {
 }
 
 export function isTheme(value: unknown): value is Theme {
-  return value === "light" || value === "dark";
+  return value === "light" || value === "dark" || value === "system";
 }
 
 export function shrinkPath(path: string): string {

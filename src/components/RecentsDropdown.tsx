@@ -1,17 +1,16 @@
 "use client";
 
-import { type CSSProperties, useEffect } from "react";
-import { BoltIcon, PlusIcon } from "@/components/Icons";
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { PlusIcon, TrashIcon } from "@/components/Icons";
 import { formatLastOpenedRelative, shrinkPath } from "@/lib/theme";
 import type { HistoryPathStatus, WatchHistoryEntry } from "@/lib/pdf";
-
-const ROW_BASE_STYLE: CSSProperties = {
-  padding: "7px 8px",
-  borderRadius: 7,
-  display: "flex",
-  alignItems: "center",
-  gap: 9,
-};
 
 type RecentsDropdownProps = {
   open: boolean;
@@ -20,277 +19,396 @@ type RecentsDropdownProps = {
   historyStatuses: Record<string, HistoryPathStatus>;
   nowMs: number;
   onSelect: (path: string) => void;
+  onRemove: (path: string) => void;
   onPickNew: () => void;
   onClose: () => void;
 };
 
+const ellipsis: CSSProperties = {
+  overflow: "hidden",
+  whiteSpace: "nowrap",
+  textOverflow: "ellipsis",
+};
+
 export default function RecentsDropdown({
   open,
+  ...props
+}: RecentsDropdownProps) {
+  return open ? <HistorySwitcher {...props} /> : null;
+}
+
+function HistorySwitcher({
   history,
   currentPath,
   historyStatuses,
   nowMs,
   onSelect,
+  onRemove,
   onPickNew,
   onClose,
-}: RecentsDropdownProps) {
+}: Omit<RecentsDropdownProps, "open">) {
+  const panel = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const gridId = useId();
+  const [query, setQuery] = useState("");
+  const [cursor, setCursor] = useState<string | null>(null);
+  const filter = query.trim().toLowerCase();
+  const matches = history.filter(
+    ({ fileName, path }) =>
+      fileName.toLowerCase().includes(filter) ||
+      path.toLowerCase().includes(filter) ||
+      shrinkPath(path).toLowerCase().includes(filter),
+  );
+  const available = matches.filter(
+    ({ path }) => historyStatuses[path]?.exists !== false,
+  );
+  const index = available.findIndex(({ path }) => path === cursor);
+  const active = available[index] ?? (filter ? available[0] : undefined);
+  const activeId = active && gridId + "-" + matches.indexOf(active);
+
   useEffect(() => {
-    if (!open) return;
-
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+    const previous = document.activeElement;
+    input.current?.focus();
+    return () => {
+      if (
+        previous instanceof HTMLElement &&
+        document.activeElement === document.body
+      )
+        previous.focus({ preventScroll: true });
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, []);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (activeId)
+      document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
+  }, [activeId]);
+
+  useEffect(() => {
+    const dismiss = (event: Event) => {
+      // The surrounding toolbar group also contains the toggle button.
+      if (
+        event.target instanceof Node &&
+        !panel.current?.parentElement?.contains(event.target)
+      )
+        onClose();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      window.removeEventListener("keydown", escape, true);
+    };
+  }, [onClose]);
+
+  function navigate(event: ReactKeyboardEvent) {
+    if (
+      event.nativeEvent.isComposing ||
+      event.metaKey ||
+      event.altKey ||
+      event.ctrlKey
+    )
+      return;
+    if (event.key === "Enter" && event.target === input.current) {
+      event.preventDefault();
+      const entry = active ?? available[0];
+      if (entry) onSelect(entry.path);
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    if (!available.length) return;
+    input.current?.focus();
+    const start = active ? available.indexOf(active) : -1;
+    const next =
+      event.key === "ArrowDown"
+        ? (start + 1) % available.length
+        : start <= 0
+          ? available.length - 1
+          : start - 1;
+    setCursor(available[next].path);
+  }
 
   return (
-    <>
+    <div
+      ref={panel}
+      role="dialog"
+      aria-label="PDF history"
+      className="rtpdf-history"
+      style={{
+        position: "absolute",
+        top: 38,
+        left: 0,
+        zIndex: 41,
+        width: 420,
+        padding: 8,
+        borderRadius: 13,
+        border: "0.5px solid var(--menu-border)",
+        background: "var(--menu-bg)",
+        boxShadow: "0 12px 40px rgba(0,0,0,0.18)",
+        backdropFilter: "blur(40px) saturate(180%)",
+        WebkitBackdropFilter: "blur(40px) saturate(180%)",
+        animation: "rtpdf-menuIn 140ms ease-out",
+      }}
+    >
       <div
-        onClick={onClose}
-        role="presentation"
-        style={{ position: "fixed", inset: 0, zIndex: 40 }}
-      />
-      <div
-        role="menu"
         style={{
-          position: "absolute",
-          top: 38,
-          left: 8,
-          zIndex: 41,
-          width: 380,
-          background: "var(--menu-bg)",
-          border: "0.5px solid var(--menu-border)",
-          borderRadius: 12,
-          boxShadow:
-            "0 12px 40px rgba(0,0,0,0.18), 0 1px 0 rgba(255,255,255,0.5) inset",
-          backdropFilter: "blur(40px) saturate(180%)",
-          WebkitBackdropFilter: "blur(40px) saturate(180%)",
-          padding: 6,
-          animation: "rtpdf-menuIn 140ms ease-out",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "4px 6px 10px",
+          fontWeight: 600,
+          fontSize: 13,
         }}
       >
-        <div
-          style={{
-            padding: "8px 10px 4px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
+        History
+        <span
+          aria-live="polite"
+          style={{ fontSize: 11, color: "var(--ink-muted)", fontWeight: 500 }}
         >
-          <div
-            style={{
-              fontSize: 10.5,
-              fontWeight: 700,
-              color: "var(--ink-muted)",
-              letterSpacing: 0.6,
-              textTransform: "uppercase",
-            }}
-          >
-            Recent files
-          </div>
-          <span style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>
-            {history.length}
-          </span>
-        </div>
-
-        <div
-          style={{
-            maxHeight: 320,
-            overflowY: "auto",
-            display: "flex",
-            flexDirection: "column",
-            gap: 1,
-            padding: "0 2px",
-          }}
-        >
-          {history.length === 0 ? (
+          {filter ? matches.length + " of " : ""}
+          {history.length} recent {history.length === 1 ? "PDF" : "PDFs"}
+        </span>
+      </div>
+      <input
+        ref={input}
+        role="combobox"
+        onKeyDown={navigate}
+        aria-label="Search history"
+        aria-expanded="true"
+        aria-haspopup="grid"
+        aria-controls={gridId}
+        aria-activedescendant={activeId}
+        aria-autocomplete="list"
+        placeholder="Search by filename or path…"
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setCursor(null);
+        }}
+        style={{
+          width: "100%",
+          padding: "8px 10px",
+          marginBottom: 8,
+          background: "var(--input-bg)",
+          color: "var(--ink)",
+          fontSize: 13,
+          borderRadius: 7,
+          border: "1px solid var(--pill-border)",
+          outline: "none",
+        }}
+      />
+      <div
+        id={gridId}
+        role="grid"
+        tabIndex={-1}
+        onKeyDown={navigate}
+        aria-label="Recent PDFs"
+        style={{ maxHeight: "min(370px, 55vh)", overflowY: "auto" }}
+      >
+        {matches.map((entry, i) => {
+          const { fileName, path, hooks, lastOpenedAt } = entry;
+          const missing = historyStatuses[path]?.exists === false;
+          const current = path === currentPath;
+          const selected = active === entry;
+          return (
             <div
+              key={path}
+              role="row"
+              id={gridId + "-" + i}
+              aria-selected={selected}
               style={{
-                padding: "20px 12px",
-                textAlign: "center",
-                fontSize: 12,
-                color: "var(--ink-muted)",
+                display: "flex",
+                alignItems: "center",
+                gap: 4,
+                borderRadius: 8,
+                paddingRight: 5,
+                background: selected ? "var(--accent-soft)" : "transparent",
               }}
             >
-              No recent PDFs yet.
-            </div>
-          ) : (
-            history.map((entry) => {
-              const status = historyStatuses[entry.path];
-              const exists = status?.exists ?? true;
-              const isCurrent = entry.path === currentPath;
-
-              return (
+              <div
+                role="gridcell"
+                aria-label={fileName}
+                style={{ flex: 1, minWidth: 0 }}
+              >
                 <button
                   type="button"
-                  key={entry.path}
-                  onClick={() => exists && onSelect(entry.path)}
-                  disabled={!exists}
+                  title={path}
+                  disabled={missing}
+                  aria-current={current || undefined}
                   className="rtpdf-recents-item"
+                  onClick={() => onSelect(path)}
+                  onFocus={() => setCursor(path)}
                   style={{
-                    ...ROW_BASE_STYLE,
-                    cursor: exists ? "pointer" : "default",
-                    opacity: exists ? 1 : 0.55,
-                    background: isCurrent ? "var(--row-active)" : "transparent",
-                    border: "none",
-                    color: "var(--ink)",
-                    textAlign: "left",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 12,
                     width: "100%",
+                    textAlign: "left",
+                    cursor: missing ? "default" : "pointer",
+                    background: "transparent",
+                    padding: "9px 8px",
+                    borderRadius: 7,
+                    color: "var(--ink)",
                   }}
                 >
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      width: 20,
-                      height: 24,
-                      borderRadius: 3,
-                      flexShrink: 0,
-                      background: exists
-                        ? "linear-gradient(180deg, #ff8a7e 0%, #e3493b 100%)"
-                        : "var(--muted-bg)",
-                      color: "#fff",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      fontSize: 7,
-                      fontWeight: 800,
-                      boxShadow: exists
-                        ? "inset 0 0.5px 0 rgba(255,255,255,0.4)"
-                        : "none",
-                    }}
-                  >
-                    {exists ? "PDF" : "—"}
-                  </span>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div
-                      style={{ display: "flex", alignItems: "center", gap: 6 }}
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span
+                      style={{
+                        display: "flex",
+                        gap: 6,
+                        alignItems: "center",
+                        fontSize: 13,
+                        fontWeight: 600,
+                      }}
                     >
                       <span
                         style={{
-                          fontSize: 12.5,
-                          fontWeight: 600,
-                          color: "var(--ink)",
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
+                          ...ellipsis,
+                          color: missing ? "var(--ink-muted)" : "var(--ink)",
                         }}
                       >
-                        {entry.fileName}
+                        {fileName}
                       </span>
-                      {isCurrent ? (
-                        <span
-                          style={{
-                            fontSize: 9.5,
-                            color: "var(--accent)",
-                            fontWeight: 700,
-                            letterSpacing: 0.4,
-                            textTransform: "uppercase",
-                          }}
-                        >
-                          Watching
+                      {current && (
+                        <span style={{ color: "var(--accent)", fontSize: 11 }}>
+                          {missing ? "Current" : "Watching"}
                         </span>
-                      ) : null}
-                    </div>
-                    <div
+                      )}
+                      {missing && (
+                        <span style={{ color: "var(--danger)", fontSize: 11 }}>
+                          Missing
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      dir="rtl"
                       style={{
-                        fontSize: 11,
+                        ...ellipsis,
+                        display: "block",
+                        marginTop: 3,
+                        fontSize: 11.5,
                         color: "var(--ink-muted)",
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        direction: "rtl",
-                        textAlign: "left",
                       }}
                     >
-                      {shrinkPath(entry.path)}
-                    </div>
-                  </div>
-                  <div
+                      <span dir="ltr">{shrinkPath(path)}</span>
+                    </span>
+                  </span>
+                  <span
                     style={{
                       display: "flex",
                       flexDirection: "column",
                       alignItems: "flex-end",
-                      gap: 2,
-                      flexShrink: 0,
+                      gap: 3,
+                      fontSize: 11,
+                      color: "var(--ink-muted)",
                     }}
                   >
-                    <span style={{ fontSize: 10.5, color: "var(--ink-muted)" }}>
-                      {formatLastOpenedRelative(entry.lastOpenedAt, nowMs)}
-                    </span>
-                    {entry.hooks.length > 0 ? (
+                    <time dateTime={lastOpenedAt}>
+                      {formatLastOpenedRelative(lastOpenedAt, nowMs)}
+                    </time>
+                    {hooks.length > 0 && (
                       <span
                         style={{
-                          fontSize: 10,
-                          color: "var(--ink-faint)",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 3,
+                          borderRadius: 5,
+                          padding: "1px 5px",
+                          background: "var(--muted-bg)",
+                          fontWeight: 500,
                         }}
                       >
-                        <BoltIcon style={{ width: 9, height: 10 }} />
-                        {entry.hooks.length}
+                        {hooks.length} {hooks.length === 1 ? "hook" : "hooks"}
                       </span>
-                    ) : null}
-                    {!exists ? (
-                      <span
-                        style={{
-                          fontSize: 10,
-                          color: "var(--danger)",
-                          fontWeight: 600,
-                        }}
-                      >
-                        Missing
-                      </span>
-                    ) : null}
-                  </div>
+                    )}
+                  </span>
                 </button>
-              );
-            })
-          )}
-        </div>
-
+              </div>
+              <div role="gridcell">
+                <button
+                  type="button"
+                  aria-label={`Remove ${fileName} from history`}
+                  title={`Remove ${path} and its saved hooks from history`}
+                  className="rtpdf-history-remove"
+                  onClick={() => {
+                    input.current?.focus();
+                    onRemove(path);
+                  }}
+                  style={{
+                    display: "grid",
+                    placeItems: "center",
+                    cursor: "pointer",
+                    background: "transparent",
+                    color: "var(--ink-muted)",
+                    borderRadius: 6,
+                    width: 26,
+                    height: 26,
+                  }}
+                >
+                  <TrashIcon />
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {!matches.length && (
         <div
-          aria-hidden="true"
+          role="status"
           style={{
-            height: 0.5,
-            background: "var(--menu-border)",
-            margin: "6px 4px",
+            textAlign: "center",
+            padding: "24px 8px",
+            fontSize: 13,
+            color: "var(--ink-muted)",
+            animation: "rtpdf-fadeIn 140ms ease-out",
           }}
-        />
-
+        >
+          {history.length ? "No matching PDFs" : "No recent PDFs yet"}
+        </div>
+      )}
+      <div
+        style={{
+          borderTop: "0.5px solid var(--menu-border)",
+          marginTop: 6,
+          paddingTop: 6,
+        }}
+      >
         <button
           type="button"
           onClick={onPickNew}
           className="rtpdf-recents-item"
           style={{
-            ...ROW_BASE_STYLE,
-            padding: "8px 8px",
-            cursor: "pointer",
-            color: "var(--accent)",
-            fontWeight: 600,
-            fontSize: 12.5,
+            display: "flex",
+            gap: 8,
+            alignItems: "center",
             background: "transparent",
-            border: "none",
+            color: "var(--accent)",
+            cursor: "pointer",
+            fontSize: 13,
+            fontWeight: 600,
+            padding: 8,
+            borderRadius: 7,
             width: "100%",
-            textAlign: "left",
           }}
         >
+          <PlusIcon /> Open PDF…{" "}
           <span
             aria-hidden="true"
             style={{
-              width: 20,
-              display: "inline-flex",
-              justifyContent: "center",
+              marginLeft: "auto",
+              fontWeight: 500,
+              color: "var(--ink-muted)",
             }}
           >
-            <PlusIcon />
+            ⌘O
           </span>
-          Open another PDF…
         </button>
       </div>
-    </>
+    </div>
   );
 }

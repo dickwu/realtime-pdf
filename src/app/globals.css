@@ -31,8 +31,7 @@ select,
   user-select: text;
 }
 
-.embed-pdf-viewer,
-.embed-pdf-viewer * {
+.rtpdf-canvas__viewer {
   -webkit-user-select: text;
   user-select: text;
 }
@@ -130,6 +129,17 @@ select:focus {
 
 .rtpdf-recents-item:hover:not(:disabled) {
   background: var(--btn-hover) !important;
+}
+
+.rtpdf-history button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.rtpdf-history-remove:hover,
+.rtpdf-history-remove:focus-visible {
+  background: var(--danger-soft) !important;
+  color: var(--danger) !important;
 }
 
 .rtpdf-app-shell {
@@ -297,9 +307,10 @@ select:focus {
   line-height: 1.5;
 }
 
-.embed-pdf-viewer {
-  width: 100%;
-  height: 100%;
+.rtpdf-toolbar-button:hover:not(:disabled):not([aria-pressed="true"]):not(
+    [aria-expanded="true"]
+  ) {
+  background: var(--btn-hover) !important;
 }
 
 .rtpdf-sr-only {
@@ -345,26 +356,6 @@ select:focus {
 
 .rtpdf-inspector__pill:hover:not(:disabled) {
   background: var(--pill-hover) !important;
-}
-
-.rtpdf-inspector__row {
-  background: transparent;
-  transition: background 120ms;
-}
-
-.rtpdf-inspector__row--interactive:hover {
-  background: var(--btn-hover);
-}
-
-.rtpdf-inspector__row-remove {
-  opacity: 0;
-  transition: opacity 120ms;
-}
-
-.rtpdf-inspector__row:hover .rtpdf-inspector__row-remove,
-.rtpdf-inspector__row:focus-within .rtpdf-inspector__row-remove,
-.rtpdf-inspector__row-remove:focus-visible {
-  opacity: 1;
 }
 
 .rtpdf-inspector footer .rtpdf-update-checker {

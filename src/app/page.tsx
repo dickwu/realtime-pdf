@@ -1,11 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { FileViewerHandle } from "@file-viewer/react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { LazyStore } from "@tauri-apps/plugin-store";
 import HookDock from "@/components/HookDock";
+import PdfSearch from "@/components/PdfSearch";
 import PdfViewer from "@/components/PdfViewer";
 import RecentsDropdown from "@/components/RecentsDropdown";
 import { AmbientReloadIndicator, ReloadToast } from "@/components/ReloadToast";
@@ -17,8 +27,6 @@ import {
   DEFAULT_HOOK_EXECUTION_PATH,
   DEFAULT_ZOOM,
   ZERO_SCROLL_OFFSET,
-  ZOOM_STEP,
-  appendRevision,
   clampZoom,
   normalizeScrollOffset,
   removeWatchHistoryEntry,
@@ -33,6 +41,7 @@ import {
 import {
   formatRelativeReload,
   isTheme,
+  shrinkPath,
   themeVars,
   type Theme,
 } from "@/lib/theme";
@@ -60,10 +69,10 @@ type PdfWatchEvent = Pick<PdfSelection, "path" | "fileName" | "revision"> & {
 
 type WatchSource = "picker" | "path" | "restore";
 
-function buildViewerSrc(pdf: PdfSelection | null): string | null {
-  if (!pdf) return null;
-  const baseUrl = isTauri() ? convertFileSrc(pdf.path) : pdf.path;
-  return appendRevision(baseUrl, pdf.revision);
+const subscribeToRuntime = () => () => {};
+
+function readPdfBytes(path: string) {
+  return invoke<ArrayBuffer>("read_pdf_bytes", { path });
 }
 
 function watchSourceMessage(
@@ -105,7 +114,11 @@ export default function Home() {
   const settingsAutoOpenedRef = useRef(false);
 
   const [selectedPdf, setSelectedPdf] = useState<PdfSelection | null>(null);
-  const [isTauriClient, setIsTauriClient] = useState(false);
+  const isTauriClient = useSyncExternalStore(
+    subscribeToRuntime,
+    isTauri,
+    () => false,
+  );
   const [isPicking, setIsPicking] = useState(false);
   const [isWatchingPath, setIsWatchingPath] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -140,7 +153,22 @@ export default function Home() {
   const [tickNow, setTickNow] = useState(() => Date.now());
   const { updateState, checkForUpdates, installUpdate } = useAppUpdate();
 
-  const viewerSrc = useMemo(() => buildViewerSrc(selectedPdf), [selectedPdf]);
+  const viewerRef = useRef<FileViewerHandle | null>(null);
+  const findRef = useRef<HTMLInputElement>(null);
+  const [finding, setFinding] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [thumbnails, setThumbnails] = useState(true);
+  const [systemDark, setSystemDark] = useState(false);
+  const appearance =
+    theme === "system" ? (systemDark ? "dark" : "light") : theme;
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => setSystemDark(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
   const zoomPercent = useMemo(() => zoomPercentage(zoom), [zoom]);
   const reloadAgoLabel = useMemo(
     () =>
@@ -175,15 +203,11 @@ export default function Home() {
   }, [statusTone]);
 
   useEffect(() => {
-    setIsTauriClient(isTauri());
-  }, []);
-
-  useEffect(() => {
-    document.body.classList.toggle("rtpdf-dark", theme === "dark");
+    document.body.classList.toggle("rtpdf-dark", appearance === "dark");
     return () => {
       document.body.classList.remove("rtpdf-dark");
     };
-  }, [theme]);
+  }, [appearance]);
 
   useEffect(() => {
     const t = window.setInterval(
@@ -308,6 +332,7 @@ export default function Home() {
   const updateCurrentHooks = useCallback(
     (updater: (current: WatchHook[]) => WatchHook[]) => {
       if (!selectedPdf) return;
+      setHookStatuses({});
 
       persistHistory((current) =>
         current.map((entry) =>
@@ -362,6 +387,9 @@ export default function Home() {
   const handleLoadSelection = useCallback(
     (result: PdfSelection, source: WatchSource) => {
       flushPendingScrollOffset();
+      setFinding(false);
+      setHookStatuses({});
+      setHookPathStatuses({});
       setSelectedPdf(result);
       setPathInput(result.path);
       setStatusTone("live");
@@ -384,24 +412,23 @@ export default function Home() {
   useEffect(() => {
     if (!isTauri()) return;
 
+    let cancelled = false;
     let unlistenPdf: (() => void) | undefined;
     let unlistenHook: (() => void) | undefined;
 
     listen<PdfWatchEvent>(PDF_WATCH_EVENT, (event) => {
+      if (cancelled) return;
       const next = event.payload;
-
-      setSelectedPdf((current) => {
-        if (!current || current.path !== next.path) return current;
-        return {
-          path: next.path,
-          fileName: next.fileName,
-          revision: next.revision,
-          lastModifiedMs: current.lastModifiedMs,
-        };
-      });
-      setPathInput(next.path);
-
       if (next.status === "updated") {
+        setSelectedPdf((current) => {
+          if (!current || current.path !== next.path) return current;
+          return {
+            path: next.path,
+            fileName: next.fileName,
+            revision: next.revision,
+            lastModifiedMs: current.lastModifiedMs,
+          };
+        });
         setStatusTone("live");
         setStatusText(`${next.fileName} reloaded from disk.`);
         setLastReloadedAt(Date.now());
@@ -433,20 +460,24 @@ export default function Home() {
         setIsSettingsOpen(true);
       }
     }).then((cleanup) => {
-      unlistenPdf = cleanup;
+      if (cancelled) cleanup();
+      else unlistenPdf = cleanup;
     });
 
     listen<HookStatus>(HOOK_STATUS_EVENT, (event) => {
+      if (cancelled) return;
       const payload = event.payload;
       setHookStatuses((current) => ({
         ...current,
         [payload.hookId]: payload,
       }));
     }).then((cleanup) => {
-      unlistenHook = cleanup;
+      if (cancelled) cleanup();
+      else unlistenHook = cleanup;
     });
 
     return () => {
+      cancelled = true;
       void unlistenPdf?.();
       void unlistenHook?.();
     };
@@ -571,20 +602,6 @@ export default function Home() {
     if (!preferencesLoaded || !isTauri()) return;
 
     const hooks = currentHistoryEntry?.hooks ?? [];
-    const baseStatuses = Object.fromEntries(
-      hooks.map((hook) => [
-        hook.id,
-        {
-          hookId: hook.id,
-          state: hook.enabled ? "watching" : "disabled",
-          message: hook.enabled
-            ? "Watching for source changes."
-            : "Hook is disabled.",
-        } satisfies HookStatus,
-      ]),
-    );
-    setHookStatuses(baseStatuses);
-
     void invoke("set_active_hooks", { hooks }).catch((error) => {
       setStatusTone("error");
       setStatusText(errorText(error, "Unable to configure active hooks."));
@@ -714,10 +731,7 @@ export default function Home() {
     if (!isTauri()) return;
 
     const hooks = currentHistoryEntry?.hooks ?? [];
-    if (hooks.length === 0) {
-      setHookPathStatuses({});
-      return;
-    }
+    if (hooks.length === 0) return;
 
     let cancelled = false;
 
@@ -816,13 +830,104 @@ export default function Home() {
     [handleWatchPath, pathInput],
   );
 
-  const handleZoom = useCallback((direction: -1 | 1) => {
-    setZoom((current) => clampZoom(current + direction * ZOOM_STEP));
+  const handleViewerError = useCallback((error: unknown) => {
+    setStatusTone("error");
+    setStatusText(errorText(error, "Unable to display the selected PDF."));
   }, []);
 
-  const handleZoomFit = useCallback(() => {
-    setZoom(DEFAULT_ZOOM);
+  const handleZoom = useCallback(
+    (direction: -1 | 1) => {
+      const viewer = viewerRef.current;
+      if (viewer)
+        void (direction === 1 ? viewer.zoomIn() : viewer.zoomOut()).catch(
+          handleViewerError,
+        );
+    },
+    [handleViewerError],
+  );
+
+  const handleReload = useCallback(() => {
+    // Rust watcher revisions are unsigned. Keep manual requests distinct.
+    setSelectedPdf(
+      (current) =>
+        current && { ...current, revision: Math.min(0, current.revision) - 1 },
+    );
   }, []);
+
+  const openFind = useCallback(() => {
+    setFinding(true);
+    findRef.current?.select();
+  }, []);
+
+  useEffect(() => {
+    function keydown(event: KeyboardEvent) {
+      if (
+        !event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.defaultPrevented ||
+        event.isComposing
+      )
+        return;
+      const target = event.composedPath()[0];
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.closest("input,textarea,select,[contenteditable=true]"))
+      )
+        return;
+      const key = event.key.toLowerCase();
+      if (event.shiftKey && key !== "+") return;
+      if (key === "o") void handleSelectPdf();
+      else if (key === ",") openSettings();
+      else if (key === "k" || key === "p") setRecentsOpen(true);
+      else if (!selectedPdf) return;
+      else if (key === "f") openFind();
+      else if (key === "r") handleReload();
+      else if (key === "+" || key === "=") handleZoom(1);
+      else if (key === "-") handleZoom(-1);
+      else if (key === "0")
+        void viewerRef.current
+          ?.applyViewState({ scale: 1 })
+          .catch(handleViewerError);
+      else return;
+      event.preventDefault();
+    }
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [
+    handleSelectPdf,
+    openSettings,
+    selectedPdf,
+    openFind,
+    handleReload,
+    handleZoom,
+    handleViewerError,
+  ]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (cancelled || payload.type === "over") return;
+      const file =
+        payload.type === "leave"
+          ? undefined
+          : payload.paths.find((path) => /\.pdf$/i.test(path));
+      setDragging(payload.type === "enter" && !!file);
+      if (payload.type === "drop" && file) void handleWatchPath(file);
+    });
+    void unlisten.catch((error) => {
+      if (!cancelled) handleViewerError(error);
+    });
+    return () => {
+      cancelled = true;
+      void unlisten.then(
+        (dispose) => dispose(),
+        () => {},
+      );
+    };
+  }, [handleWatchPath, handleViewerError]);
 
   const handleRemoveHistoryEntry = useCallback(
     async (path: string) => {
@@ -894,11 +999,6 @@ export default function Home() {
         delete next[hookId];
         return next;
       });
-      setHookStatuses((current) => {
-        const next = { ...current };
-        delete next[hookId];
-        return next;
-      });
     },
     [updateCurrentHooks],
   );
@@ -932,7 +1032,9 @@ export default function Home() {
   }, [copySourcePath, currentHistoryEntry, updateCurrentHooks, watchHistory]);
 
   const handleToggleTheme = useCallback(() => {
-    setTheme((current) => (current === "dark" ? "light" : "dark"));
+    setTheme((current) =>
+      current === "light" ? "dark" : current === "dark" ? "system" : "light",
+    );
   }, []);
 
   const handleToggleHookDock = useCallback(() => {
@@ -944,14 +1046,12 @@ export default function Home() {
     void handleSelectPdf();
   }, [handleSelectPdf]);
 
-  const [dockHeight, setDockHeight] = useState(0);
+  const [measuredDockHeight, setDockHeight] = useState(0);
   const dockVisible = Boolean(currentHistoryEntry);
+  const dockHeight = dockVisible ? measuredDockHeight : 0;
 
   useEffect(() => {
-    if (!dockVisible) {
-      setDockHeight(0);
-      return;
-    }
+    if (!dockVisible) return;
 
     const root = document.querySelector<HTMLElement>("[data-rtpdf-hook-dock]");
     if (!root) return;
@@ -969,8 +1069,8 @@ export default function Home() {
   return (
     <main
       className="rtpdf-app-shell"
-      style={themeVars(theme)}
-      data-theme={theme}
+      style={themeVars(appearance)}
+      data-theme={appearance}
     >
       <Toolbar
         fileName={selectedPdf?.fileName ?? null}
@@ -980,7 +1080,17 @@ export default function Home() {
         recentsCount={watchHistory.length}
         zoomPercent={zoomPercent}
         onZoom={handleZoom}
-        onFit={handleZoomFit}
+        onFit={(mode) =>
+          void viewerRef.current?.fitToView(mode).catch(handleViewerError)
+        }
+        thumbnails={thumbnails}
+        onToggleThumbnails={() => setThumbnails((current) => !current)}
+        onReload={handleReload}
+        onOpen={handleSelectPdf}
+        onSearch={openFind}
+        onPrint={() =>
+          void viewerRef.current?.printRenderedHtml().catch(handleViewerError)
+        }
         zoomDisabled={!selectedPdf}
         showStatusPill={true}
         statusTone={statusTone}
@@ -997,6 +1107,7 @@ export default function Home() {
             historyStatuses={historyStatuses}
             nowMs={tickNow}
             onSelect={(path) => void handleSelectHistoryEntry(path)}
+            onRemove={handleRemoveHistoryEntry}
             onPickNew={handleOpenRecentsPicker}
             onClose={() => setRecentsOpen(false)}
           />
@@ -1005,57 +1116,131 @@ export default function Home() {
 
       <div className="rtpdf-canvas">
         <div className="rtpdf-stage">
-          {viewerSrc ? (
-            <div className="rtpdf-canvas__viewer">
+          {selectedPdf ? (
+            <div
+              className="rtpdf-canvas__viewer"
+              style={{ bottom: dockHeight ? dockHeight + 22 : 0 }}
+            >
               <PdfViewer
-                src={viewerSrc}
+                path={selectedPdf.path}
+                fileName={selectedPdf.fileName}
+                revision={selectedPdf.revision}
+                readBytes={readPdfBytes}
+                viewerRef={viewerRef}
+                thumbnails={thumbnails}
+                theme={appearance}
                 initialScrollOffset={
-                  selectedPdf
-                    ? (savedScrollOffsets[selectedPdf.path] ??
-                      ZERO_SCROLL_OFFSET)
-                    : ZERO_SCROLL_OFFSET
+                  savedScrollOffsets[selectedPdf.path] ?? ZERO_SCROLL_OFFSET
                 }
                 zoom={zoom}
-                onLoadError={(error) => {
-                  setStatusTone("error");
-                  setStatusText(
-                    error.message ||
-                      "The PDF viewer could not load the selected file.",
-                  );
+                onRendered={() => {
+                  if (selectedPdf.revision >= 0) return;
+                  setStatusTone("live");
+                  setStatusText(`${selectedPdf.fileName} reloaded from disk.`);
+                  setLastReloadedAt(Date.now());
+                  showReloadToast();
                 }}
-                onZoomChange={(nextZoom) => {
-                  setZoom((current) => {
-                    const clamped = clampZoom(nextZoom);
-                    return Math.abs(current - clamped) < 0.001
-                      ? current
-                      : clamped;
-                  });
-                }}
+                onLoadError={handleViewerError}
+                onZoomChange={setZoom}
                 onScrollChange={(offset) => {
-                  if (!selectedPdf) return;
-                  scheduleScrollOffsetPersist(selectedPdf.path, offset);
+                  if (currentHistoryEntry)
+                    scheduleScrollOffsetPersist(selectedPdf.path, offset);
                 }}
               />
+              {finding && (
+                <PdfSearch
+                  inputRef={findRef}
+                  viewerRef={viewerRef}
+                  onClose={() => setFinding(false)}
+                  onError={handleViewerError}
+                />
+              )}
             </div>
           ) : (
             <div className="rtpdf-empty">
-              <div className="rtpdf-empty__card">
+              <div
+                className="rtpdf-empty__card"
+                style={{ background: "var(--menu-bg)" }}
+              >
                 <span className="rtpdf-eyebrow">Realtime PDF</span>
-                <h1>Open one watched PDF.</h1>
+                <h1>Watch a PDF</h1>
                 <p>
-                  Pick a file or paste an absolute path. The app restores your
-                  last watched PDF on reopen and runs per-PDF source hooks when
-                  their watch paths change.
+                  Drop a PDF anywhere in this window. Your preview updates each
+                  time you save.
                 </p>
                 <button
                   className="rtpdf-empty__cta"
-                  onClick={openSettings}
+                  disabled={isPicking || isWatchingPath}
+                  onClick={handleSelectPdf}
                   type="button"
                 >
-                  Open settings
+                  Open PDF…　⌘O
                 </button>
+                {watchHistory
+                  .filter(
+                    (entry) => historyStatuses[entry.path]?.exists !== false,
+                  )
+                  .slice(0, 3)
+                  .map((entry) => (
+                    <button
+                      type="button"
+                      className="rtpdf-recents-item"
+                      key={entry.path}
+                      title={entry.path}
+                      onClick={() => void handleSelectHistoryEntry(entry.path)}
+                      style={{
+                        display: "block",
+                        width: "100%",
+                        marginTop: 10,
+                        borderRadius: 8,
+                        padding: "7px 12px",
+                        background: "transparent",
+                        textAlign: "left",
+                        cursor: "pointer",
+                        fontSize: 13,
+                        color: "var(--ink)",
+                        overflow: "hidden",
+                        whiteSpace: "nowrap",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {entry.fileName}
+                      <span
+                        style={{
+                          display: "block",
+                          fontSize: 11,
+                          color: "var(--ink-muted)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          direction: "rtl",
+                        }}
+                      >
+                        {shrinkPath(entry.path)}
+                      </span>
+                    </button>
+                  ))}
               </div>
             </div>
+          )}
+          {statusTone === "error" && !isSettingsOpen && (
+            <button
+              type="button"
+              onClick={openSettings}
+              style={{
+                position: "absolute",
+                bottom: ambientBottomOffset + 36,
+                left: "10%",
+                width: "80%",
+                padding: 10,
+                borderRadius: 10,
+                background: "var(--menu-bg)",
+                color: "var(--danger)",
+                cursor: "pointer",
+                zIndex: 12,
+              }}
+            >
+              {statusText}
+            </button>
           )}
 
           <ReloadToast
@@ -1107,8 +1292,7 @@ export default function Home() {
           historyStatuses={historyStatuses}
           isCheckingHistory={isCheckingHistory}
           historyError={historyError}
-          onSelectHistory={(path) => void handleSelectHistoryEntry(path)}
-          onRemoveHistory={(path) => void handleRemoveHistoryEntry(path)}
+          onOpenHistory={() => setRecentsOpen(true)}
           currentHistoryEntry={currentHistoryEntry}
           templateCandidates={templateCandidates}
           copySourcePath={copySourcePath}
@@ -1120,7 +1304,6 @@ export default function Home() {
           onToggleHook={handleToggleHook}
           hookStatuses={hookStatuses}
           hookPathStatuses={hookPathStatuses}
-          nowMs={tickNow}
           updateCheckerSlot={
             isTauriClient ? (
               <UpdateChecker
@@ -1134,6 +1317,33 @@ export default function Home() {
         />
       </div>
 
+      {dragging && (
+        <div
+          role="status"
+          style={{
+            position: "fixed",
+            inset: 12,
+            zIndex: 100,
+            pointerEvents: "none",
+            display: "grid",
+            placeItems: "center",
+            background: "var(--accent-soft)",
+            border: "2px dashed var(--accent)",
+            borderRadius: 16,
+            animation: "rtpdf-fadeIn 120ms ease-out",
+          }}
+        >
+          <strong
+            style={{
+              padding: "12px 18px",
+              borderRadius: 10,
+              background: "var(--menu-bg)",
+            }}
+          >
+            Drop to watch PDF
+          </strong>
+        </div>
+      )}
       <span aria-live="polite" className="rtpdf-sr-only">
         {statusText}
       </span>

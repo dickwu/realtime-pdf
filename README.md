@@ -6,8 +6,8 @@ Realtime PDF watches a target PDF file, reloads it when the file changes on disk
 
 ## Features
 
-- Full-window PDF viewer powered by `@embedpdf/react-pdf-viewer`
-- Persistent saved PDF history with disabled-but-removable missing entries
+- Offline PDF preview with `@file-viewer/react` and `@file-viewer/renderer-pdf`, including thumbnails, outlines, search, rotation, fit modes and printing
+- Searchable PDF history with disabled-but-removable missing entries
 - Per-PDF hook lists
 - Multiple hooks per PDF
 - Hook template copy from another saved PDF
@@ -30,13 +30,16 @@ brew install --cask dickwu/tap/realtime-pdf
 
 ## Usage
 
-1. Open the app.
-2. Click `Settings`.
-3. Pick a PDF or paste a PDF path.
-4. Reopen `Settings` to manage:
-   - saved PDF history
-   - hook definitions for the active PDF
-   - hook templates copied from another saved PDF
+Drop a PDF onto the window, click Open, or paste a path in Settings. Use History to filter by name or path, then use ↑ and ↓ to select, Return to open, or Escape to dismiss. Removing a history entry also removes its saved hooks. Settings manages hooks and templates for the watched file.
+
+| Shortcut     | Action                                               |
+| ------------ | ---------------------------------------------------- |
+| ⌘O           | Open PDF                                             |
+| ⌘,           | Open Settings                                        |
+| ⌘K or ⌘P     | Search history                                       |
+| ⌘F           | Find in PDF, then Return or Shift-Return to navigate |
+| ⌘+ / ⌘− / ⌘0 | Zoom in, zoom out, or return to 100%                 |
+| ⌘R           | Read the watched PDF again                           |
 
 ### Hook example
 
@@ -94,7 +97,7 @@ bunx tauri build --debug --no-bundle
 ## Project Structure
 
 - `src/app/page.tsx` — main app UI
-- `src/components/PdfViewer.tsx` — EmbedPDF wrapper
+- `src/components/PdfViewer.tsx` — FileViewer controller and view restoration
 - `src/lib/pdf.ts` — shared viewer/history/hook types and helpers
 - `src-tauri/src/lib.rs` — Tauri commands, PDF watcher, hook watcher runner
 - `.github/workflows/` — CI and release automation

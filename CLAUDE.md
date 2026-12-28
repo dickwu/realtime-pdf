@@ -7,7 +7,7 @@ Realtime PDF is a macOS-only Tauri v2 desktop app: Rust backend in `src-tauri/`,
 ## Commands
 
 - `bunx tauri dev` runs the desktop app. It needs port 3000: it reuses a Next dev server already running from this repo and exits if another project holds the port. `bun run dev` alone serves the page in a browser, where everything Tauri-gated is disabled.
-- `bun run test` runs Vitest. For one file: `bunx vitest run src/lib/pdf.test.ts`. Never `bun test`: Bun's own runner ignores `vitest.config.ts`, so component tests fail with `document is not defined`.
+- `bun run test` runs Vitest. For one file: `bunx vitest run src/lib/pdf.test.ts`. Never `bun test`: Bun's own runner ignores `vitest.config.mts`, so component tests fail with `document is not defined`.
 - CI runs only Vitest, `bunx tsc --noEmit`, `bun run build` and a Tauri debug build. `bun run lint`, `cargo clippy` and `cargo test` (both with `--manifest-path src-tauri/Cargo.toml`) run only on your machine, so green CI says nothing about them.
 - A hook formats every code file changed through Write or Edit. After changing files through Bash, run `bunx prettier --write <file>` or `rustfmt --edition 2024 <file>` yourself. Without `--edition`, rustfmt assumes 2015 and fails.
 
@@ -37,7 +37,7 @@ Use the `tauri-ipc` skill for any change here. The rules that bite:
 - Fallible commands return `Result<T, String>` with a message written for the user. `invoke` rejects with that bare string, not an `Error`, so show it with `errorText` from `src/lib/errors.ts`. An `instanceof Error` check alone discards the message.
 - Tauri turns snake_case arguments into camelCase for JS (`require_pdf` → `requirePdf`). Payload structs use `#[serde(rename_all = "camelCase")]` and have hand-written TS twins in `src/lib/pdf.ts` or at the top of `page.tsx`. Change both sides together.
 - Event names are consts in both `lib.rs` and `page.tsx`, and a mismatch fails silently. Await `listen` before the `invoke` that triggers the events: `set_history_watchers` reports even its initial state as events.
-- The CSP in `tauri.conf.json` applies only to the built app, so `tauri dev` won't show a CSP mistake. To test a change, run `bunx tauri build --debug --no-bundle`, then open a PDF in `src-tauri/target/debug/Realtime PDF`, not in the installed app of the same name. Keep `'wasm-unsafe-eval'` and `https://cdn.jsdelivr.net`, the only external origin allowed: the PDF viewer downloads its WASM engine from there, although nothing in `src/` mentions it.
+- The CSP in `tauri.conf.json` applies only to the built app, so `tauri dev` won't show a CSP mistake. To test a change, run `bunx tauri build --debug --no-bundle`, then open a PDF in `src-tauri/target/debug/Realtime PDF`, not in the installed app of the same name. Keep `'wasm-unsafe-eval'` for PDF.js. The worker, cMaps, WASM and fonts are copied locally by `scripts/copy-pdf-assets.mjs`. The viewer reads the watched PDF through `read_pdf_bytes` and needs no external origins.
 
 ## Frontend conventions
 

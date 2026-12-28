@@ -31,6 +31,7 @@ struct WatchState {
 
 struct WatchSession {
     _watcher: RecommendedWatcher,
+    path: PathBuf,
 }
 
 struct HookWatchSession {
@@ -131,6 +132,36 @@ async fn watch_pdf_path(
 ) -> Result<PdfSelection, String> {
     let resolved_path = prepare_pdf_path(parse_input_path(&path)?)?;
     start_watcher(&app, &state, resolved_path)
+}
+
+#[tauri::command]
+async fn read_pdf_bytes(
+    state: State<'_, WatchState>,
+    path: String,
+) -> Result<tauri::ipc::Response, String> {
+    let watched = state
+        .pdf_session
+        .lock()
+        .map_err(|_| "Failed to lock the watcher state.".to_string())?
+        .as_ref()
+        .filter(|session| session.path == Path::new(&path))
+        .map(|session| session.path.clone())
+        .ok_or_else(|| "This PDF is no longer being watched.".to_string())?;
+
+    tauri::async_runtime::spawn_blocking(move || read_watched_pdf(watched))
+        .await
+        .map_err(|error| format!("Failed to load the PDF: {error}"))?
+}
+
+fn read_watched_pdf(watched: PathBuf) -> Result<tauri::ipc::Response, String> {
+    // A save can replace the file. Revalidate the target before each read.
+    let resolved = prepare_pdf_path(watched.clone())?;
+    if resolved != watched {
+        return Err("The PDF now points to a different file. Please reopen it.".to_string());
+    }
+    fs::read(resolved)
+        .map(tauri::ipc::Response::new)
+        .map_err(|error| format!("Failed to read the watched PDF: {error}"))
 }
 
 #[tauri::command]
@@ -734,7 +765,10 @@ fn start_watcher(
             .pdf_session
             .lock()
             .map_err(|_| "Failed to lock the watcher state.".to_string())?;
-        *guard = Some(WatchSession { _watcher: watcher });
+        *guard = Some(WatchSession {
+            _watcher: watcher,
+            path,
+        });
     }
 
     emit_pdf_event(app, &watched_file, revision, "ready", None);
@@ -868,6 +902,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             pick_pdf_path,
             watch_pdf_path,
+            read_pdf_bytes,
             check_history_paths,
             set_history_watchers,
             set_active_hooks
@@ -881,6 +916,45 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::tempdir;
+
+    #[test]
+    fn watched_pdf_returns_raw_bytes_after_replacement() {
+        use tauri::ipc::{InvokeResponseBody, IpcResponse};
+
+        let dir = tempdir_in_tmp();
+        let path = dir.path().canonicalize().unwrap().join("sample.PDF");
+        let replacement = dir.path().join("replacement");
+        for bytes in [b"%PDF-1.7\n\xff", b"%PDF-2.0\n\x00"] {
+            fs::write(&replacement, bytes).unwrap();
+            fs::rename(&replacement, &path).unwrap();
+            let response = read_watched_pdf(path.clone()).unwrap();
+            let InvokeResponseBody::Raw(raw) = response.body().unwrap() else {
+                panic!("Expected a binary IPC response");
+            };
+            assert_eq!(raw, bytes);
+        }
+    }
+
+    #[test]
+    fn watched_pdf_rejects_missing_files_and_non_pdf_targets() {
+        let dir = tempdir_in_tmp();
+        let path = dir.path().canonicalize().unwrap().join("other.txt");
+        fs::write(&path, b"other data").unwrap();
+        assert!(read_watched_pdf(path).is_err());
+        assert!(read_watched_pdf(dir.path().join("missing.pdf")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn watched_pdf_rejects_a_replacement_symlink_to_another_pdf() {
+        let dir = tempdir_in_tmp();
+        let root = dir.path().canonicalize().unwrap();
+        let watched = root.join("watched.pdf");
+        let other = root.join("other.pdf");
+        fs::write(&other, b"%PDF-1.7\n").unwrap();
+        std::os::unix::fs::symlink(&other, &watched).unwrap();
+        assert!(read_watched_pdf(watched).is_err());
+    }
 
     #[test]
     fn classify_paths_returns_empty_for_empty_input() {

@@ -1,7 +1,7 @@
 {
   "name": "realtime-pdf",
   "private": true,
-  "version": "0.1.18",
+  "version": "0.1.19",
   "scripts": {
     "postinstall": "bun scripts/copy-pdf-assets.mjs",
     "dev": "bun --bun next dev --turbopack",
